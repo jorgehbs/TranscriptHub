@@ -1,0 +1,67 @@
+# Audio Transcription & Diarization API
+
+## Overview
+Backend FastAPI para transcrição de áudio em tempo real com diarização (identificação de falantes) usando o modelo gpt-4o-transcribe da OpenAI.
+
+O sistema recebe chunks de áudio de uma conversa (a cada ~30 segundos), processa cada chunk pela API da OpenAI, e armazena os segmentos diarizados em memória. Suporta sobreposição entre chunks com deduplicação automática.
+
+## Project Structure
+```
+.
+├── main.py           # FastAPI application with all endpoints
+├── models.py         # Pydantic models for API requests/responses
+├── requirements.txt  # Python dependencies
+└── replit.md         # This documentation file
+```
+
+## API Endpoints
+
+### POST /session
+Create a new recording session.
+- Returns: `{ session_id, message }`
+
+### POST /session/{session_id}/chunk
+Upload and process an audio chunk.
+- Form data: `file` (audio), `chunk_index` (int), `start_global_seconds` (float)
+- Returns: `{ session_id, chunk_index, segments_added, segments_total }`
+
+### GET /session/{session_id}/transcript
+Get the current transcript with diarization.
+- Returns: `{ session_id, plain_text, segments[] }`
+
+### DELETE /session/{session_id}
+Delete a session and free memory.
+- Returns: `{ session_id, message }`
+
+### GET /health
+Health check endpoint.
+- Returns: `{ status, sessions_count }`
+
+## Configuration
+
+### Required Secrets
+- `OPENAI_API_KEY` - OpenAI API key for audio transcription
+
+## Technical Notes
+
+### Chunk Processing
+- Each chunk should be ~25-30 seconds of audio
+- Chunks can overlap (e.g., 5 seconds)
+- Timestamps are converted from chunk-relative to global timeline
+- Duplicate segments are detected and filtered (same text + start time < 1s)
+
+### Supported Audio Formats
+- MP3, WAV, M4A, and other formats supported by OpenAI Whisper
+
+### Memory Storage
+- Sessions are stored in-memory (dict)
+- Data is lost on server restart
+- Use DELETE endpoint to free resources
+
+## Running the Server
+```bash
+uvicorn main:app --host 0.0.0.0 --port 5000 --reload
+```
+
+## Recent Changes
+- 2025-12-03: Initial implementation with all core endpoints

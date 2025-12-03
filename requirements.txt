@@ -1,0 +1,10 @@
+fastapi
+uvicorn[standard]
+openai
+python-multipart
+pydantic>=2.0
+fastapi
+openai
+pydantic
+python-multipart
+uvicorn

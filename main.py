@@ -1,0 +1,356 @@
+"""
+FastAPI backend for real-time audio transcription and diarization.
+
+This API receives audio chunks from a conversation, sends them to OpenAI's
+gpt-4o-transcribe model, and stores the diarized segments in memory.
+It handles overlapping chunks and deduplicates segments automatically.
+"""
+
+import os
+import uuid
+import tempfile
+from datetime import datetime
+from typing import Dict
+
+from fastapi import FastAPI, File, Form, UploadFile, HTTPException, status
+from fastapi.middleware.cors import CORSMiddleware
+from openai import OpenAI
+
+from models import (
+    Segment,
+    SessionState,
+    SessionCreateResponse,
+    ChunkProcessResponse,
+    TranscriptResponse,
+    DeleteSessionResponse,
+)
+
+OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY")
+
+client = None
+
+
+def get_openai_client() -> OpenAI:
+    """Get or create the OpenAI client, raising an error if API key is not set."""
+    global client
+    if client is None:
+        api_key = os.environ.get("OPENAI_API_KEY")
+        if not api_key:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="OPENAI_API_KEY environment variable is not set. Please configure it in your Replit secrets."
+            )
+        client = OpenAI(api_key=api_key)
+    return client
+
+SESSIONS: Dict[str, SessionState] = {}
+
+MAX_FILE_SIZE_MB = 20
+MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024
+
+DEDUP_TIME_THRESHOLD = 1.0
+
+app = FastAPI(
+    title="Audio Transcription & Diarization API",
+    description="Backend for real-time audio transcription with speaker diarization using OpenAI gpt-4o-transcribe",
+    version="1.0.0",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+def transcribe_audio_chunk(audio_file_path: str, language: str = "pt") -> list:
+    """
+    Send an audio file to OpenAI's transcription API with diarization.
+    
+    Args:
+        audio_file_path: Path to the audio file
+        language: Language code for transcription (default: Portuguese)
+    
+    Returns:
+        List of segment dictionaries with speaker, start, end, and text
+    """
+    openai_client = get_openai_client()
+    with open(audio_file_path, "rb") as f:
+        transcript = openai_client.audio.transcriptions.create(
+            model="gpt-4o-transcribe",
+            file=f,
+            response_format="verbose_json",
+            language=language,
+            timestamp_granularities=["segment"]
+        )
+    
+    segments = []
+    if hasattr(transcript, 'segments') and transcript.segments:
+        for seg in transcript.segments:
+            segments.append({
+                "speaker": getattr(seg, 'speaker', 'A'),
+                "start": seg.start,
+                "end": seg.end,
+                "text": seg.text.strip()
+            })
+    elif hasattr(transcript, 'text') and transcript.text:
+        segments.append({
+            "speaker": "A",
+            "start": 0.0,
+            "end": 0.0,
+            "text": transcript.text.strip()
+        })
+    
+    return segments
+
+
+def is_duplicate_segment(existing_segments: list, new_segment: Segment) -> bool:
+    """
+    Check if a segment is a duplicate based on text and start time proximity.
+    
+    A segment is considered duplicate if there's an existing segment with:
+    - The same text AND
+    - Start time difference less than DEDUP_TIME_THRESHOLD seconds
+    
+    Args:
+        existing_segments: List of existing Segment objects
+        new_segment: The new segment to check
+    
+    Returns:
+        True if the segment is a duplicate, False otherwise
+    """
+    for existing in existing_segments:
+        if existing.text == new_segment.text:
+            if abs(existing.start - new_segment.start) < DEDUP_TIME_THRESHOLD:
+                return True
+    return False
+
+
+def add_segments_to_session(
+    session: SessionState,
+    raw_segments: list,
+    start_global_seconds: float
+) -> int:
+    """
+    Add transcribed segments to a session, converting to global timestamps
+    and applying deduplication.
+    
+    Args:
+        session: The session state to update
+        raw_segments: List of raw segment dicts from OpenAI
+        start_global_seconds: The global start time for this chunk
+    
+    Returns:
+        Number of segments actually added (after deduplication)
+    """
+    added_count = 0
+    
+    for raw_seg in raw_segments:
+        global_start = start_global_seconds + raw_seg["start"]
+        global_end = start_global_seconds + raw_seg["end"]
+        
+        new_segment = Segment(
+            speaker_label=raw_seg.get("speaker", "A"),
+            start=global_start,
+            end=global_end,
+            text=raw_seg["text"]
+        )
+        
+        if not is_duplicate_segment(session.segments, new_segment):
+            session.segments.append(new_segment)
+            added_count += 1
+    
+    return added_count
+
+
+@app.post(
+    "/session",
+    response_model=SessionCreateResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a new recording session",
+    description="Creates a new session for audio transcription. Returns a unique session ID."
+)
+async def create_session():
+    """
+    Create a new recording session.
+    
+    Generates a unique UUID for the session and initializes it in memory.
+    """
+    session_id = str(uuid.uuid4())
+    
+    session = SessionState(
+        session_id=session_id,
+        created_at=datetime.utcnow(),
+        segments=[],
+        last_chunk_index=-1
+    )
+    
+    SESSIONS[session_id] = session
+    
+    return SessionCreateResponse(session_id=session_id, message="session created")
+
+
+@app.post(
+    "/session/{session_id}/chunk",
+    response_model=ChunkProcessResponse,
+    summary="Upload and process an audio chunk",
+    description="Receives an audio chunk, transcribes it with diarization, and adds segments to the session."
+)
+async def process_chunk(
+    session_id: str,
+    file: UploadFile = File(..., description="Audio file (mp3, wav, m4a, etc.)"),
+    chunk_index: int = Form(..., description="Sequential index of this chunk (0, 1, 2, ...)"),
+    start_global_seconds: float = Form(..., description="Start time of this chunk in the global conversation timeline")
+):
+    """
+    Process an audio chunk for a session.
+    
+    The chunk is sent to OpenAI for transcription with diarization.
+    Segments are converted to global timestamps and deduplicated
+    before being added to the session.
+    """
+    if session_id not in SESSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Session '{session_id}' not found"
+        )
+    
+    session = SESSIONS[session_id]
+    
+    content = await file.read()
+    file_size = len(content)
+    
+    if file_size > MAX_FILE_SIZE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"File size exceeds maximum allowed ({MAX_FILE_SIZE_MB} MB)"
+        )
+    
+    if file_size == 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Empty file received"
+        )
+    
+    suffix = os.path.splitext(file.filename or ".mp3")[1]
+    
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp_file:
+        tmp_file.write(content)
+        tmp_path = tmp_file.name
+    
+    try:
+        raw_segments = transcribe_audio_chunk(tmp_path, language="pt")
+        
+        segments_added = add_segments_to_session(
+            session=session,
+            raw_segments=raw_segments,
+            start_global_seconds=start_global_seconds
+        )
+        
+        session.last_chunk_index = max(session.last_chunk_index, chunk_index)
+        
+    finally:
+        if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+    
+    return ChunkProcessResponse(
+        session_id=session_id,
+        chunk_index=chunk_index,
+        segments_added=segments_added,
+        segments_total=len(session.segments)
+    )
+
+
+@app.get(
+    "/session/{session_id}/transcript",
+    response_model=TranscriptResponse,
+    summary="Get the current transcript",
+    description="Returns the complete transcription with diarization for a session."
+)
+async def get_transcript(session_id: str):
+    """
+    Retrieve the current transcript for a session.
+    
+    Returns both a plain text version (segments concatenated in order)
+    and the full list of segments with speaker labels and timestamps.
+    """
+    if session_id not in SESSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Session '{session_id}' not found"
+        )
+    
+    session = SESSIONS[session_id]
+    
+    sorted_segments = sorted(session.segments, key=lambda s: s.start)
+    
+    plain_text = " ".join(seg.text for seg in sorted_segments)
+    
+    return TranscriptResponse(
+        session_id=session_id,
+        plain_text=plain_text,
+        segments=sorted_segments
+    )
+
+
+@app.delete(
+    "/session/{session_id}",
+    response_model=DeleteSessionResponse,
+    summary="Delete a session",
+    description="Removes a session and all its data from memory."
+)
+async def delete_session(session_id: str):
+    """
+    Delete a recording session.
+    
+    Removes all session data from memory to free up resources.
+    """
+    if session_id not in SESSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Session '{session_id}' not found"
+        )
+    
+    del SESSIONS[session_id]
+    
+    return DeleteSessionResponse(session_id=session_id, message="session deleted")
+
+
+@app.get(
+    "/health",
+    summary="Health check",
+    description="Check if the API is running."
+)
+async def health_check():
+    """Simple health check endpoint."""
+    return {"status": "healthy", "sessions_count": len(SESSIONS)}
+
+
+@app.get(
+    "/",
+    summary="API Information",
+    description="Returns basic API information and links to documentation."
+)
+async def root():
+    """Root endpoint with API information."""
+    return {
+        "name": "Audio Transcription & Diarization API",
+        "version": "1.0.0",
+        "description": "Real-time audio transcription with speaker diarization using OpenAI gpt-4o-transcribe",
+        "documentation": "/docs",
+        "openapi": "/openapi.json",
+        "endpoints": {
+            "create_session": "POST /session",
+            "process_chunk": "POST /session/{session_id}/chunk",
+            "get_transcript": "GET /session/{session_id}/transcript",
+            "delete_session": "DELETE /session/{session_id}",
+            "health_check": "GET /health"
+        }
+    }
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=5000)
