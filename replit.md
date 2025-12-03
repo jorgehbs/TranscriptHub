@@ -82,6 +82,9 @@ uvicorn main:app --host 0.0.0.0 --port 5000 --reload
 ```
 
 ## Recent Changes
+- 2025-12-03: **Critical fix** - Fixed recursive bug in checkRecorderHealth/startNewChunkRecording that caused recording deadlock
+- 2025-12-03: Added needsRecovery flag to prevent recovery loop conflicts
+- 2025-12-03: Fixed health check interval tracking - now properly cleared on stop to prevent timer leaks
 - 2025-12-03: **Diarization** - Changed to gpt-4o-transcribe-diarize model for real speaker identification (Speaker A, B, etc.)
 - 2025-12-03: **Major fix** - Refactored MediaRecorder to stop/restart every 30s instead of using requestData(), fixing corrupted WebM chunks
 - 2025-12-03: Implemented queue-based chunk processing for reliable uploads during recording
