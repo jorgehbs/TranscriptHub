@@ -36,9 +36,18 @@ localPort = 5000
 externalPort = 80
 
 [[ports]]
+localPort = 43675
+externalPort = 3001
+
+[[ports]]
 localPort = 44481
 externalPort = 3000
 
 [deployment]
 deploymentTarget = "autoscale"
 run = ["python", "-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "5000"]
+
+[userenv]
+
+[userenv.shared]
+PARTNER_API_KEYS = "parceiro_externo:sk_live_X7kP9mN2vQ4wR8tY3uZ6"
