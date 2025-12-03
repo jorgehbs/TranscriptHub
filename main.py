@@ -638,8 +638,7 @@ def generate_medical_summary(dialogue: str) -> str:
                 "content": prompt
             }
         ],
-        temperature=0.3,
-        max_tokens=4000
+        temperature=0.3
     )
     
     content = response.choices[0].message.content
