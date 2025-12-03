@@ -137,14 +137,15 @@ def transcribe_audio_chunk(audio_file_path: str, language: str = "pt", retry_cou
     openai_client = get_openai_client()
     converted_path = None
     
+    import json as json_module
+    
     try:
         with open(audio_file_path, "rb") as f:
             response = openai_client.audio.transcriptions.create(
                 model="gpt-4o-transcribe-diarize",
                 file=f,
-                response_format="verbose_json",
-                language=language,
-                extra_body={"chunking_strategy": "auto"}
+                response_format="json",
+                language=language
             )
             transcript = response
     except Exception as e:
@@ -159,9 +160,8 @@ def transcribe_audio_chunk(audio_file_path: str, language: str = "pt", retry_cou
                         response = openai_client.audio.transcriptions.create(
                             model="gpt-4o-transcribe-diarize",
                             file=f,
-                            response_format="verbose_json",
-                            language=language,
-                            extra_body={"chunking_strategy": "auto"}
+                            response_format="json",
+                            language=language
                         )
                         transcript = response
                     logger.info("Transcription succeeded with converted audio")
@@ -178,26 +178,43 @@ def transcribe_audio_chunk(audio_file_path: str, language: str = "pt", retry_cou
     
     segments = []
     
+    logger.info(f"Transcript response type: {type(transcript)}")
     logger.info(f"Transcript response: {transcript}")
     
-    if hasattr(transcript, 'segments') and transcript.segments:
-        for seg in transcript.segments:
-            speaker = getattr(seg, 'speaker', None)
-            if speaker is None:
-                speaker = getattr(seg, 'speaker_label', None)
-            if speaker is None:
-                speaker = 'A'
-            
-            if isinstance(speaker, str) and speaker.startswith('Speaker '):
-                speaker = speaker.replace('Speaker ', '')
-            
+    if hasattr(transcript, 'model_dump'):
+        transcript_dict = transcript.model_dump()
+    elif hasattr(transcript, 'dict'):
+        transcript_dict = transcript.dict()
+    elif isinstance(transcript, str):
+        transcript_dict = json_module.loads(transcript)
+    else:
+        transcript_dict = transcript
+    
+    logger.info(f"Transcript dict: {transcript_dict}")
+    
+    if isinstance(transcript_dict, dict):
+        if 'segments' in transcript_dict and transcript_dict['segments']:
+            for seg in transcript_dict['segments']:
+                speaker = seg.get('speaker', seg.get('speaker_label', 'A'))
+                
+                if isinstance(speaker, str) and speaker.startswith('Speaker '):
+                    speaker = speaker.replace('Speaker ', '')
+                
+                segments.append({
+                    "speaker": speaker,
+                    "start": seg.get('start', 0.0),
+                    "end": seg.get('end', 0.0),
+                    "text": seg.get('text', '').strip()
+                })
+                logger.info(f"Segment: speaker={speaker}, start={seg.get('start', 0)}, text={seg.get('text', '')[:50]}...")
+        elif 'text' in transcript_dict and transcript_dict['text']:
             segments.append({
-                "speaker": speaker,
-                "start": getattr(seg, 'start', 0.0),
-                "end": getattr(seg, 'end', 0.0),
-                "text": getattr(seg, 'text', '').strip()
+                "speaker": "A",
+                "start": 0.0,
+                "end": 0.0,
+                "text": transcript_dict['text'].strip()
             })
-            logger.info(f"Segment: speaker={speaker}, start={getattr(seg, 'start', 0)}, text={getattr(seg, 'text', '')[:50]}...")
+            logger.info(f"No segments found, using full text: {transcript_dict['text'][:100]}...")
     elif hasattr(transcript, 'text') and transcript.text:
         segments.append({
             "speaker": "A",
@@ -205,7 +222,7 @@ def transcribe_audio_chunk(audio_file_path: str, language: str = "pt", retry_cou
             "end": 0.0,
             "text": transcript.text.strip()
         })
-        logger.info(f"No segments found, using full text: {transcript.text[:100]}...")
+        logger.info(f"Fallback - using transcript.text: {transcript.text[:100]}...")
     
     logger.info(f"Total segments extracted: {len(segments)}")
     
