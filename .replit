@@ -5,7 +5,7 @@ integrations = ["python_openai:1.0.0"]
 
 [nix]
 channel = "stable-25_05"
-packages = ["libxcrypt", "ffmpeg"]
+packages = ["ffmpeg", "libxcrypt"]
 
 [workflows]
 runButton = "Project"
@@ -36,6 +36,10 @@ localPort = 5000
 externalPort = 80
 
 [[ports]]
+localPort = 33561
+externalPort = 3002
+
+[[ports]]
 localPort = 43675
 externalPort = 3001
 
@@ -45,7 +49,7 @@ externalPort = 3000
 
 [deployment]
 deploymentTarget = "autoscale"
-run = ["python", "-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "5000"]
+run = ["python", "-m", "gunicorn", "main:app", "--bind", "0.0.0.0:5000", "--worker-class", "uvicorn.workers.UvicornWorker"]
 
 [userenv]
 
