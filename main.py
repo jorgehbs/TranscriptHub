@@ -75,6 +75,12 @@ app.add_middleware(
 )
 
 
+@app.get("/health")
+async def health_check():
+    """Fast health check endpoint for deployment monitoring."""
+    return {"status": "ok"}
+
+
 def convert_to_mp3(input_path: str) -> Optional[str]:
     """
     Convert audio file to MP3 format using ffmpeg.
@@ -637,16 +643,6 @@ async def delete_session(session_id: str):
     del SESSIONS[session_id]
     
     return DeleteSessionResponse(session_id=session_id, message="session deleted")
-
-
-@app.get(
-    "/health",
-    summary="Health check",
-    description="Check if the API is running."
-)
-async def health_check():
-    """Simple health check endpoint."""
-    return {"status": "healthy", "sessions_count": len(SESSIONS)}
 
 
 @app.get(
