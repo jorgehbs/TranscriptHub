@@ -1,7 +1,7 @@
 # Audio Transcription & Diarization API
 
 ## Overview
-Backend FastAPI para transcrição de áudio em tempo real com diarização (identificação de falantes) usando o modelo gpt-4o-transcribe da OpenAI.
+Backend FastAPI para transcrição de áudio em tempo real com identificação de segmentos usando o modelo whisper-1 da OpenAI.
 
 O sistema recebe chunks de áudio de uma conversa (a cada ~30 segundos), processa cada chunk pela API da OpenAI, e armazena os segmentos diarizados em memória. Suporta sobreposição entre chunks com deduplicação automática.
 
@@ -75,5 +75,6 @@ uvicorn main:app --host 0.0.0.0 --port 5000 --reload
 ```
 
 ## Recent Changes
+- 2025-12-03: Changed transcription model from gpt-4o-transcribe to whisper-1 (gpt-4o-transcribe doesn't support verbose_json format needed for segment timestamps)
 - 2025-12-03: Added frontend web interface with real-time transcription
 - 2025-12-03: Initial implementation with all core endpoints
