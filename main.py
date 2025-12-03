@@ -14,6 +14,8 @@ from typing import Dict
 
 from fastapi import FastAPI, File, Form, UploadFile, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
 from openai import OpenAI
 
 from models import (
@@ -330,11 +332,22 @@ async def health_check():
 
 @app.get(
     "/",
+    summary="Frontend",
+    description="Serves the frontend application.",
+    include_in_schema=False
+)
+async def root():
+    """Serve the frontend HTML page."""
+    return FileResponse("static/index.html")
+
+
+@app.get(
+    "/api",
     summary="API Information",
     description="Returns basic API information and links to documentation."
 )
-async def root():
-    """Root endpoint with API information."""
+async def api_info():
+    """API information endpoint."""
     return {
         "name": "Audio Transcription & Diarization API",
         "version": "1.0.0",
@@ -349,6 +362,9 @@ async def root():
             "health_check": "GET /health"
         }
     }
+
+
+app.mount("/static", StaticFiles(directory="static"), name="static")
 
 
 if __name__ == "__main__":

@@ -5,14 +5,25 @@ Backend FastAPI para transcrição de áudio em tempo real com diarização (ide
 
 O sistema recebe chunks de áudio de uma conversa (a cada ~30 segundos), processa cada chunk pela API da OpenAI, e armazena os segmentos diarizados em memória. Suporta sobreposição entre chunks com deduplicação automática.
 
+Inclui um frontend web para gravação e visualização em tempo real.
+
 ## Project Structure
 ```
 .
 ├── main.py           # FastAPI application with all endpoints
 ├── models.py         # Pydantic models for API requests/responses
 ├── requirements.txt  # Python dependencies
+├── static/
+│   └── index.html    # Frontend web interface
 └── replit.md         # This documentation file
 ```
+
+## Frontend Features
+- Interface simples com botões Iniciar/Encerrar gravação
+- Captura de áudio do microfone usando MediaRecorder API
+- Envio automático de chunks a cada 25 segundos (com 5s de sobreposição)
+- Exibição da transcrição em tempo real
+- Visualização detalhada dos segmentos com diarização (falantes)
 
 ## API Endpoints
 
@@ -45,13 +56,13 @@ Health check endpoint.
 ## Technical Notes
 
 ### Chunk Processing
-- Each chunk should be ~25-30 seconds of audio
-- Chunks can overlap (e.g., 5 seconds)
+- Each chunk is ~30 seconds of audio
+- Chunks are sent every 25 seconds (5 seconds overlap)
 - Timestamps are converted from chunk-relative to global timeline
 - Duplicate segments are detected and filtered (same text + start time < 1s)
 
 ### Supported Audio Formats
-- MP3, WAV, M4A, and other formats supported by OpenAI Whisper
+- WebM (from browser), MP3, WAV, M4A, and other formats supported by OpenAI
 
 ### Memory Storage
 - Sessions are stored in-memory (dict)
@@ -64,4 +75,5 @@ uvicorn main:app --host 0.0.0.0 --port 5000 --reload
 ```
 
 ## Recent Changes
+- 2025-12-03: Added frontend web interface with real-time transcription
 - 2025-12-03: Initial implementation with all core endpoints

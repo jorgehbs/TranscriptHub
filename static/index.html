@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Transcrição de Áudio em Tempo Real</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+        }
+
+        h1 {
+            color: white;
+            text-align: center;
+            margin-bottom: 30px;
+            font-size: 1.8rem;
+            text-shadow: 0 2px 4px rgba(0,0,0,0.2);
+        }
+
+        .card {
+            background: white;
+            border-radius: 16px;
+            padding: 30px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.2);
+        }
+
+        .controls {
+            display: flex;
+            gap: 15px;
+            justify-content: center;
+            margin-bottom: 25px;
+        }
+
+        .btn {
+            padding: 15px 40px;
+            font-size: 1.1rem;
+            font-weight: 600;
+            border: none;
+            border-radius: 50px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .btn-start {
+            background: linear-gradient(135deg, #11998e 0%, #38ef7d 100%);
+            color: white;
+        }
+
+        .btn-start:hover:not(:disabled) {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 20px rgba(56, 239, 125, 0.4);
+        }
+
+        .btn-stop {
+            background: linear-gradient(135deg, #eb3349 0%, #f45c43 100%);
+            color: white;
+        }
+
+        .btn-stop:hover:not(:disabled) {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 20px rgba(244, 92, 67, 0.4);
+        }
+
+        .btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .status {
+            text-align: center;
+            padding: 15px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            font-weight: 500;
+        }
+
+        .status.idle {
+            background: #f0f0f0;
+            color: #666;
+        }
+
+        .status.recording {
+            background: #e8f5e9;
+            color: #2e7d32;
+            animation: pulse 2s infinite;
+        }
+
+        .status.processing {
+            background: #fff3e0;
+            color: #e65100;
+        }
+
+        .status.error {
+            background: #ffebee;
+            color: #c62828;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.7; }
+        }
+
+        .recording-indicator {
+            display: inline-block;
+            width: 12px;
+            height: 12px;
+            background: #f44336;
+            border-radius: 50%;
+            margin-right: 8px;
+            animation: blink 1s infinite;
+        }
+
+        @keyframes blink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.3; }
+        }
+
+        .transcript-container {
+            margin-top: 20px;
+        }
+
+        .transcript-label {
+            font-weight: 600;
+            color: #333;
+            margin-bottom: 10px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .chunk-counter {
+            font-size: 0.85rem;
+            color: #666;
+            font-weight: normal;
+        }
+
+        .transcript-box {
+            background: #f8f9fa;
+            border: 1px solid #e0e0e0;
+            border-radius: 10px;
+            padding: 20px;
+            min-height: 200px;
+            max-height: 400px;
+            overflow-y: auto;
+            font-size: 1rem;
+            line-height: 1.7;
+            color: #333;
+            white-space: pre-wrap;
+        }
+
+        .transcript-box:empty::before {
+            content: "A transcrição aparecerá aqui em tempo real...";
+            color: #999;
+            font-style: italic;
+        }
+
+        .segments-container {
+            margin-top: 25px;
+            display: none;
+        }
+
+        .segments-container.visible {
+            display: block;
+        }
+
+        .segments-label {
+            font-weight: 600;
+            color: #333;
+            margin-bottom: 10px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .segments-label:hover {
+            color: #667eea;
+        }
+
+        .segments-list {
+            background: #f8f9fa;
+            border: 1px solid #e0e0e0;
+            border-radius: 10px;
+            padding: 15px;
+            max-height: 300px;
+            overflow-y: auto;
+        }
+
+        .segment {
+            padding: 10px;
+            margin-bottom: 8px;
+            background: white;
+            border-radius: 8px;
+            border-left: 4px solid #667eea;
+        }
+
+        .segment:last-child {
+            margin-bottom: 0;
+        }
+
+        .segment-header {
+            display: flex;
+            justify-content: space-between;
+            font-size: 0.85rem;
+            color: #666;
+            margin-bottom: 5px;
+        }
+
+        .segment-speaker {
+            font-weight: 600;
+            color: #667eea;
+        }
+
+        .segment-time {
+            color: #999;
+        }
+
+        .segment-text {
+            color: #333;
+        }
+
+        .timer {
+            font-size: 0.9rem;
+            color: #666;
+            text-align: center;
+            margin-top: 10px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Transcrição de Áudio em Tempo Real</h1>
+        
+        <div class="card">
+            <div class="controls">
+                <button id="startBtn" class="btn btn-start">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/>
+                        <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/>
+                    </svg>
+                    Iniciar Gravação
+                </button>
+                <button id="stopBtn" class="btn btn-stop" disabled>
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                        <rect x="6" y="6" width="12" height="12" rx="2"/>
+                    </svg>
+                    Encerrar
+                </button>
+            </div>
+
+            <div id="status" class="status idle">
+                Clique em "Iniciar Gravação" para começar
+            </div>
+
+            <div class="timer" id="timer" style="display: none;">
+                Tempo de gravação: <span id="timerValue">00:00</span>
+            </div>
+
+            <div class="transcript-container">
+                <div class="transcript-label">
+                    <span>Transcrição</span>
+                    <span class="chunk-counter" id="chunkCounter"></span>
+                </div>
+                <div class="transcript-box" id="transcriptBox"></div>
+            </div>
+
+            <div class="segments-container" id="segmentsContainer">
+                <div class="segments-label" onclick="toggleSegments()">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" id="segmentsArrow">
+                        <path d="M7 10l5 5 5-5z"/>
+                    </svg>
+                    Detalhes com Diarização
+                </div>
+                <div class="segments-list" id="segmentsList" style="display: none;"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const CHUNK_DURATION_MS = 30000;
+        const CHUNK_INTERVAL_MS = 25000;
+        const OVERLAP_MS = CHUNK_DURATION_MS - CHUNK_INTERVAL_MS;
+
+        let mediaRecorder = null;
+        let audioChunks = [];
+        let sessionId = null;
+        let chunkIndex = 0;
+        let isRecording = false;
+        let recordingStartTime = null;
+        let timerInterval = null;
+        let chunkInterval = null;
+        let allAudioData = [];
+
+        const startBtn = document.getElementById('startBtn');
+        const stopBtn = document.getElementById('stopBtn');
+        const status = document.getElementById('status');
+        const transcriptBox = document.getElementById('transcriptBox');
+        const chunkCounter = document.getElementById('chunkCounter');
+        const timer = document.getElementById('timer');
+        const timerValue = document.getElementById('timerValue');
+        const segmentsContainer = document.getElementById('segmentsContainer');
+        const segmentsList = document.getElementById('segmentsList');
+
+        startBtn.addEventListener('click', startRecording);
+        stopBtn.addEventListener('click', stopRecording);
+
+        async function startRecording() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ 
+                    audio: {
+                        echoCancellation: true,
+                        noiseSuppression: true,
+                        sampleRate: 44100
+                    } 
+                });
+
+                const response = await fetch('/session', { method: 'POST' });
+                const data = await response.json();
+                sessionId = data.session_id;
+
+                transcriptBox.textContent = '';
+                segmentsList.innerHTML = '';
+                segmentsContainer.classList.remove('visible');
+                chunkCounter.textContent = '';
+                chunkIndex = 0;
+                allAudioData = [];
+
+                mediaRecorder = new MediaRecorder(stream, {
+                    mimeType: 'audio/webm;codecs=opus'
+                });
+
+                audioChunks = [];
+
+                mediaRecorder.ondataavailable = (event) => {
+                    if (event.data.size > 0) {
+                        audioChunks.push(event.data);
+                        allAudioData.push(event.data);
+                    }
+                };
+
+                mediaRecorder.start(1000);
+                isRecording = true;
+                recordingStartTime = Date.now();
+
+                updateUI('recording');
+                startTimer();
+
+                setTimeout(() => {
+                    if (isRecording && audioChunks.length > 0) {
+                        sendChunk();
+                    }
+                    
+                    chunkInterval = setInterval(() => {
+                        if (isRecording && audioChunks.length > 0) {
+                            sendChunk();
+                        }
+                    }, CHUNK_INTERVAL_MS);
+                }, CHUNK_DURATION_MS);
+
+            } catch (error) {
+                console.error('Erro ao iniciar gravação:', error);
+                updateUI('error', 'Erro ao acessar o microfone. Verifique as permissões.');
+            }
+        }
+
+        async function stopRecording() {
+            if (!isRecording) return;
+
+            isRecording = false;
+            clearInterval(chunkInterval);
+            clearInterval(timerInterval);
+
+            if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+                mediaRecorder.stop();
+                mediaRecorder.stream.getTracks().forEach(track => track.stop());
+            }
+
+            updateUI('processing', 'Processando último chunk...');
+
+            await new Promise(resolve => setTimeout(resolve, 500));
+
+            if (audioChunks.length > 0) {
+                await sendChunk(true);
+            }
+
+            await fetchTranscript();
+            updateUI('idle', 'Gravação encerrada. Veja a transcrição abaixo.');
+            segmentsContainer.classList.add('visible');
+        }
+
+        async function sendChunk(isFinal = false) {
+            if (audioChunks.length === 0) return;
+
+            const chunkBlob = new Blob(audioChunks, { type: 'audio/webm' });
+            
+            if (!isFinal) {
+                const keepChunks = Math.ceil((OVERLAP_MS / 1000));
+                audioChunks = audioChunks.slice(-keepChunks);
+            } else {
+                audioChunks = [];
+            }
+
+            const startGlobalSeconds = (chunkIndex * CHUNK_INTERVAL_MS) / 1000;
+
+            const formData = new FormData();
+            formData.append('file', chunkBlob, `chunk_${chunkIndex}.webm`);
+            formData.append('chunk_index', chunkIndex);
+            formData.append('start_global_seconds', startGlobalSeconds);
+
+            try {
+                updateUI('processing', `Processando chunk ${chunkIndex + 1}...`);
+
+                const response = await fetch(`/session/${sessionId}/chunk`, {
+                    method: 'POST',
+                    body: formData
+                });
+
+                if (response.ok) {
+                    const result = await response.json();
+                    chunkCounter.textContent = `${result.segments_total} segmentos`;
+                    chunkIndex++;
+
+                    await fetchTranscript();
+
+                    if (isRecording) {
+                        updateUI('recording');
+                    }
+                } else {
+                    const error = await response.json();
+                    console.error('Erro ao processar chunk:', error);
+                }
+            } catch (error) {
+                console.error('Erro ao enviar chunk:', error);
+            }
+        }
+
+        async function fetchTranscript() {
+            if (!sessionId) return;
+
+            try {
+                const response = await fetch(`/session/${sessionId}/transcript`);
+                if (response.ok) {
+                    const data = await response.json();
+                    transcriptBox.textContent = data.plain_text || '';
+                    renderSegments(data.segments || []);
+                }
+            } catch (error) {
+                console.error('Erro ao buscar transcrição:', error);
+            }
+        }
+
+        function renderSegments(segments) {
+            segmentsList.innerHTML = segments.map(seg => `
+                <div class="segment">
+                    <div class="segment-header">
+                        <span class="segment-speaker">Falante ${seg.speaker_label}</span>
+                        <span class="segment-time">${formatTime(seg.start)} - ${formatTime(seg.end)}</span>
+                    </div>
+                    <div class="segment-text">${seg.text}</div>
+                </div>
+            `).join('');
+        }
+
+        function formatTime(seconds) {
+            const mins = Math.floor(seconds / 60);
+            const secs = Math.floor(seconds % 60);
+            return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+        }
+
+        function updateUI(state, message = '') {
+            switch (state) {
+                case 'recording':
+                    startBtn.disabled = true;
+                    stopBtn.disabled = false;
+                    status.className = 'status recording';
+                    status.innerHTML = '<span class="recording-indicator"></span>Gravando...';
+                    timer.style.display = 'block';
+                    break;
+                case 'processing':
+                    status.className = 'status processing';
+                    status.textContent = message || 'Processando...';
+                    break;
+                case 'idle':
+                    startBtn.disabled = false;
+                    stopBtn.disabled = true;
+                    status.className = 'status idle';
+                    status.textContent = message || 'Clique em "Iniciar Gravação" para começar';
+                    timer.style.display = 'none';
+                    break;
+                case 'error':
+                    startBtn.disabled = false;
+                    stopBtn.disabled = true;
+                    status.className = 'status error';
+                    status.textContent = message || 'Erro';
+                    timer.style.display = 'none';
+                    break;
+            }
+        }
+
+        function startTimer() {
+            timerInterval = setInterval(() => {
+                const elapsed = Math.floor((Date.now() - recordingStartTime) / 1000);
+                const mins = Math.floor(elapsed / 60);
+                const secs = elapsed % 60;
+                timerValue.textContent = `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+            }, 1000);
+        }
+
+        function toggleSegments() {
+            const list = document.getElementById('segmentsList');
+            const arrow = document.getElementById('segmentsArrow');
+            if (list.style.display === 'none') {
+                list.style.display = 'block';
+                arrow.style.transform = 'rotate(180deg)';
+            } else {
+                list.style.display = 'none';
+                arrow.style.transform = 'rotate(0deg)';
+            }
+        }
+    </script>
+</body>
+</html>
