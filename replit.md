@@ -92,7 +92,34 @@ Health check endpoint.
 uvicorn main:app --host 0.0.0.0 --port 5000 --reload
 ```
 
+## External API Integration
+
+The system supports external site integration via SDK or REST API:
+
+### SDK Usage
+```javascript
+const consulta = new ConsultaSDK({
+    apiKey: 'YOUR_API_KEY',
+    onSummary: (summary) => { /* handle summary */ }
+});
+
+await consulta.start();  // Start recording
+await consulta.stop();   // Stop and get summary
+```
+
+### REST Endpoints
+- `POST /external/session` - Create session
+- `POST /external/session/{id}/chunk` - Upload audio chunk
+- `POST /external/session/{id}/finalize` - Get medical summary
+
+### Partner Configuration
+Set `PARTNER_API_KEYS` env var: `partner_name:api_key,partner2:key2`
+
+See `INTEGRACAO_EXTERNA.md` for full documentation.
+
 ## Recent Changes
+- 2025-12-03: **External API** - Added /external/* endpoints for partner site integration with API key authentication
+- 2025-12-03: **JavaScript SDK** - Created ConsultaSDK for easy external integration with PiP support
 - 2025-12-03: **Picture-in-Picture** - Added floating mini window that appears when switching tabs during recording (Chrome/Edge 116+)
 - 2025-12-03: PiP shows timer and stop button, auto-opens on tab change, can be opened manually
 - 2025-12-03: **Medical Summary** - Added automatic medical summary generation using GPT-4 after transcription

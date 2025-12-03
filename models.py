@@ -3,7 +3,7 @@ Pydantic models for the audio transcription and diarization API.
 """
 
 from datetime import datetime
-from typing import List, Optional
+from typing import List, Optional, Dict
 from pydantic import BaseModel, Field
 
 
@@ -59,3 +59,34 @@ class SummaryResponse(BaseModel):
     """Response containing the medical summary."""
     session_id: str = Field(..., description="The session identifier")
     summary: str = Field(..., description="Structured medical summary in markdown format")
+
+
+class PartnerInfo(BaseModel):
+    """Partner configuration for external API access."""
+    name: str = Field(..., description="Partner name")
+    api_key_hash: str = Field(..., description="Hashed API key for validation")
+    allowed_origins: List[str] = Field(default_factory=list, description="Allowed CORS origins for this partner")
+    rate_limit: int = Field(default=100, description="Rate limit per hour")
+    created_at: datetime = Field(default_factory=datetime.utcnow, description="Partner creation timestamp")
+
+
+class ExternalSessionResponse(BaseModel):
+    """Response for external API session creation."""
+    session_id: str = Field(..., description="The unique session identifier")
+    status: str = Field(default="created", description="Session status")
+
+
+class ExternalChunkResponse(BaseModel):
+    """Response for external API chunk processing."""
+    session_id: str = Field(..., description="The session identifier")
+    chunk_index: int = Field(..., description="Index of the processed chunk")
+    status: str = Field(default="processed", description="Processing status")
+    segments_count: int = Field(..., description="Total segments in the session")
+
+
+class ExternalFinalizeResponse(BaseModel):
+    """Response for external API session finalization - returns only the summary."""
+    session_id: str = Field(..., description="The session identifier")
+    status: str = Field(default="completed", description="Session status")
+    summary: str = Field(..., description="Structured medical summary in markdown format")
+    duration_seconds: float = Field(..., description="Total recording duration in seconds")

@@ -4,6 +4,8 @@ FastAPI backend for real-time audio transcription and diarization.
 This API receives audio chunks from a conversation, sends them to OpenAI's
 gpt-4o-transcribe model, and stores the diarized segments in memory.
 It handles overlapping chunks and deduplicates segments automatically.
+
+Includes external API for partner site integration with API key authentication.
 """
 
 import os
@@ -11,13 +13,15 @@ import uuid
 import tempfile
 import subprocess
 import logging
+import hashlib
+import secrets
 from datetime import datetime
-from typing import Dict, Optional
+from typing import Dict, Optional, List
 
-from fastapi import FastAPI, File, Form, UploadFile, HTTPException, status
+from fastapi import FastAPI, File, Form, UploadFile, HTTPException, status, Depends, Header, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from openai import OpenAI
 
 from models import (
@@ -28,6 +32,10 @@ from models import (
     TranscriptResponse,
     DeleteSessionResponse,
     SummaryResponse,
+    ExternalSessionResponse,
+    ExternalChunkResponse,
+    ExternalFinalizeResponse,
+    PartnerInfo,
 )
 
 logging.basicConfig(level=logging.INFO)
@@ -55,6 +63,59 @@ def get_openai_client() -> OpenAI:
 
 SESSIONS: Dict[str, SessionState] = {}
 
+PARTNERS: Dict[str, PartnerInfo] = {}
+
+EXTERNAL_SESSION_PARTNER: Dict[str, str] = {}
+
+def init_partners():
+    """Initialize partner configurations from environment variables."""
+    partner_keys_env = os.environ.get("PARTNER_API_KEYS", "")
+    if partner_keys_env:
+        for entry in partner_keys_env.split(","):
+            if ":" in entry:
+                name, api_key = entry.split(":", 1)
+                name = name.strip()
+                api_key = api_key.strip()
+                if name and api_key:
+                    key_hash = hashlib.sha256(api_key.encode()).hexdigest()
+                    PARTNERS[key_hash] = PartnerInfo(
+                        name=name,
+                        api_key_hash=key_hash,
+                        allowed_origins=["*"],
+                        rate_limit=100
+                    )
+                    logger.info(f"Partner '{name}' registered")
+
+
+def validate_api_key(authorization: Optional[str] = Header(None)) -> PartnerInfo:
+    """Validate API key from Authorization header."""
+    if not authorization:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing Authorization header",
+            headers={"WWW-Authenticate": "Bearer"}
+        )
+    
+    if not authorization.startswith("Bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid Authorization header format. Use 'Bearer <api_key>'",
+            headers={"WWW-Authenticate": "Bearer"}
+        )
+    
+    api_key = authorization[7:]
+    key_hash = hashlib.sha256(api_key.encode()).hexdigest()
+    
+    if key_hash not in PARTNERS:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid API key",
+            headers={"WWW-Authenticate": "Bearer"}
+        )
+    
+    return PARTNERS[key_hash]
+
+
 MAX_FILE_SIZE_MB = 20
 MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024
 
@@ -72,7 +133,15 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Session-ID"]
 )
+
+
+@app.on_event("startup")
+async def startup_event():
+    """Initialize partners on startup."""
+    init_partners()
+    logger.info("Application started")
 
 
 @app.get("/health")
@@ -675,8 +744,198 @@ async def api_info():
             "get_transcript": "GET /session/{session_id}/transcript",
             "delete_session": "DELETE /session/{session_id}",
             "health_check": "GET /health"
+        },
+        "external_api": {
+            "description": "API for external partner sites",
+            "endpoints": {
+                "create_session": "POST /external/session",
+                "process_chunk": "POST /external/session/{session_id}/chunk",
+                "finalize": "POST /external/session/{session_id}/finalize"
+            },
+            "authentication": "Bearer token in Authorization header"
         }
     }
+
+
+@app.post(
+    "/external/session",
+    response_model=ExternalSessionResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="[External API] Create a new session",
+    description="Creates a new recording session for external partner sites. Requires API key authentication.",
+    tags=["External API"]
+)
+async def external_create_session(partner: PartnerInfo = Depends(validate_api_key)):
+    """
+    Create a new recording session for external partners.
+    
+    Requires valid API key in Authorization header.
+    """
+    session_id = str(uuid.uuid4())
+    
+    session = SessionState(
+        session_id=session_id,
+        created_at=datetime.utcnow(),
+        segments=[],
+        last_chunk_index=-1
+    )
+    
+    SESSIONS[session_id] = session
+    EXTERNAL_SESSION_PARTNER[session_id] = partner.api_key_hash
+    
+    logger.info(f"External session created by partner '{partner.name}': {session_id}")
+    
+    return ExternalSessionResponse(session_id=session_id, status="created")
+
+
+@app.post(
+    "/external/session/{session_id}/chunk",
+    response_model=ExternalChunkResponse,
+    summary="[External API] Upload audio chunk",
+    description="Upload and process an audio chunk for an external session.",
+    tags=["External API"]
+)
+async def external_process_chunk(
+    session_id: str,
+    file: UploadFile = File(..., description="Audio file (webm, mp3, wav, etc.)"),
+    chunk_index: int = Form(..., description="Sequential chunk index"),
+    start_global_seconds: float = Form(..., description="Start time in global timeline"),
+    partner: PartnerInfo = Depends(validate_api_key)
+):
+    """
+    Process an audio chunk for an external session.
+    
+    Validates that the session belongs to the authenticated partner.
+    """
+    if session_id not in SESSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Session '{session_id}' not found"
+        )
+    
+    if EXTERNAL_SESSION_PARTNER.get(session_id) != partner.api_key_hash:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Session does not belong to this partner"
+        )
+    
+    session = SESSIONS[session_id]
+    
+    content = await file.read()
+    file_size = len(content)
+    
+    if file_size > MAX_FILE_SIZE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"File size exceeds maximum allowed ({MAX_FILE_SIZE_MB} MB)"
+        )
+    
+    if file_size == 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Empty file received"
+        )
+    
+    suffix = os.path.splitext(file.filename or ".mp3")[1]
+    
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp_file:
+        tmp_file.write(content)
+        tmp_path = tmp_file.name
+    
+    try:
+        raw_segments = transcribe_audio_chunk(tmp_path, language="pt")
+        
+        segments_added = add_segments_to_session(
+            session=session,
+            raw_segments=raw_segments,
+            start_global_seconds=start_global_seconds
+        )
+        
+        session.last_chunk_index = max(session.last_chunk_index, chunk_index)
+        
+        logger.info(f"External chunk {chunk_index} processed for session {session_id}: {segments_added} segments added")
+        
+    finally:
+        if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+    
+    return ExternalChunkResponse(
+        session_id=session_id,
+        chunk_index=chunk_index,
+        status="processed",
+        segments_count=len(session.segments)
+    )
+
+
+@app.post(
+    "/external/session/{session_id}/finalize",
+    response_model=ExternalFinalizeResponse,
+    summary="[External API] Finalize session and get summary",
+    description="Ends the session, generates the medical summary, and returns only the summary.",
+    tags=["External API"]
+)
+async def external_finalize_session(
+    session_id: str,
+    partner: PartnerInfo = Depends(validate_api_key)
+):
+    """
+    Finalize an external session and return the medical summary.
+    
+    This endpoint:
+    1. Validates the session belongs to the partner
+    2. Generates the medical summary using GPT-4
+    3. Returns only the summary (not the raw transcript)
+    4. Deletes the session data to free resources
+    """
+    if session_id not in SESSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Session '{session_id}' not found"
+        )
+    
+    if EXTERNAL_SESSION_PARTNER.get(session_id) != partner.api_key_hash:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Session does not belong to this partner"
+        )
+    
+    session = SESSIONS[session_id]
+    
+    if not session.segments:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No transcription segments available. Please record audio first."
+        )
+    
+    sorted_segments = sorted(session.segments, key=lambda s: s.start)
+    duration_seconds = sorted_segments[-1].end if sorted_segments else 0.0
+    
+    dialogue = format_segments_as_dialogue(session.segments)
+    
+    logger.info(f"Generating medical summary for external session {session_id}")
+    
+    try:
+        summary = generate_medical_summary(dialogue)
+        logger.info(f"External summary generated: {len(summary)} characters")
+    except Exception as e:
+        logger.error(f"Error generating summary: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Error generating summary: {str(e)}"
+        )
+    
+    del SESSIONS[session_id]
+    if session_id in EXTERNAL_SESSION_PARTNER:
+        del EXTERNAL_SESSION_PARTNER[session_id]
+    
+    logger.info(f"External session {session_id} finalized by partner '{partner.name}'")
+    
+    return ExternalFinalizeResponse(
+        session_id=session_id,
+        status="completed",
+        summary=summary,
+        duration_seconds=duration_seconds
+    )
 
 
 app.mount("/static", StaticFiles(directory="static"), name="static")
