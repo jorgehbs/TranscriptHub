@@ -1,0 +1,203 @@
+Quero que você crie, em Python 3, um projeto completo no Replit com FastAPI que faça o seguinte:
+
+OBJETIVO GERAL
+---------------
+Construir um backend que receba pedaços (chunks) de áudio de uma mesma conversa a cada ~30 segundos, com pequena sobreposição entre eles, envie cada chunk para a API de áudio da OpenAI usando o modelo `gpt-4o-transcribe-diarize`, e vá armazenando os segmentos diarizados (com speaker + timestamps) em memória. No final da sessão, quero conseguir:
+1) Obter rapidamente o texto completo transcrito (concatenação ordenada dos trechos já processados).
+2) Opcionalmente obter a lista detalhada de segmentos com diarização (speaker + texto + timestamps).
+
+STACK / BIBLIOTECAS
+-------------------
+- Python 3
+- FastAPI
+- Uvicorn
+- openai (SDK oficial novo)
+- python-multipart (para upload de arquivo)
+- Qualquer lib simples para CORS (ex: `fastapi.middleware.cors`)
+
+Não use banco de dados externo neste MVP, pode guardar tudo em memória (um dicionário global por enquanto).
+
+CONFIGURAÇÃO
+------------
+- Crie o arquivo principal `main.py`.
+- Leia a variável de ambiente `OPENAI_API_KEY` usando `os.environ`.
+- Não coloque a chave diretamente no código.
+- Prepare um `requirements.txt` com pelo menos:
+  - fastapi
+  - uvicorn
+  - openai
+  - python-multipart
+
+MODELO OPENAI / CHAMADA DE ÁUDIO
+--------------------------------
+- Use o endpoint de transcrição de áudio da OpenAI com o modelo:
+
+    model = "gpt-4o-transcribe-diarize"
+
+- Use o formato de resposta diarizada:
+
+    response_format = "diarized_json"
+
+De acordo com a documentação, esse modelo retorna uma transcrição com diarização (speaker + segmentos). Os chunks enviados terão aproximadamente 25–30 segundos, então não será necessário chunking interno no lado da OpenAI, pois nós mesmos faremos o chunking do lado do cliente.
+
+Exemplo (simplificado) da chamada que quero ver no código:
+
+    from openai import OpenAI
+    client = OpenAI()
+
+    with open(audio_path_or_file, "rb") as f:
+        transcript = client.audio.transcriptions.create(
+            model="gpt-4o-transcribe-diarize",
+            file=f,
+            response_format="diarized_json",
+            language="pt"
+        )
+
+    # transcript.segments deverá conter uma lista de segmentos com:
+    # - speaker (ex: "A", "B")
+    # - text
+    # - start, end (em segundos, relativos ao chunk)
+
+ARQUITETURA DE SESSÃO E CHUNKS
+------------------------------
+Quero que você modele o conceito de "sessão de gravação":
+
+- Cada sessão representa uma conversa (por exemplo, uma consulta).
+- Uma sessão terá:
+  - `session_id: str` (string UUID)
+  - `created_at: datetime`
+  - `segments: list` contendo segmentos globais da conversa.
+    Cada segmento global deve ter:
+      - `speaker_label: str` (ex: "A", "B", "C" conforme vindo do modelo)
+      - `start: float` (segundos, tempo global na conversa)
+      - `end: float` (segundos, tempo global na conversa)
+      - `text: str`
+
+Use um dicionário global em memória, por exemplo:
+
+    SESSIONS: dict[str, SessionState] = {}
+
+onde `SessionState` pode ser um Pydantic model ou uma classe simples.
+
+IMPORTANTE SOBRE CHUNKS E SOBREPOSIÇÃO
+--------------------------------------
+O frontend (que pode ser feito depois) vai enviar um pedaço de áudio a cada ~30 segundos com pequena sobreposição (por exemplo, 5 segundos de overlap). Conceitualmente será algo assim:
+
+- Chunk 1: 0s–30s  (start_global_seconds = 0)
+- Chunk 2: 25s–55s (start_global_seconds = 25)
+- Chunk 3: 50s–80s (start_global_seconds = 50)
+- etc.
+
+Cada requisição de chunk deve informar, pelo menos:
+
+- `session_id` (string)
+- `chunk_index` (inteiro crescente: 0, 1, 2, ...)
+- `start_global_seconds` (float: onde esse chunk começa na linha do tempo da conversa)
+- o arquivo de áudio do chunk (multipart/form-data, campo `file`)
+
+Dentro do chunk, o modelo `gpt-4o-transcribe-diarize` retorna segmentos com `start` e `end` em segundos RELATIVOS ao chunk.
+
+Você deve converter para tempo global assim:
+
+    global_start = start_global_seconds + segment.start
+    global_end   = start_global_seconds + segment.end
+
+E salvar no `SessionState.segments` com esses tempos globais.
+
+Trate uma sobreposição simples assim:
+- Antes de inserir um novo segmento, verifique se já existe algum segmento dentro da mesma sessão com:
+  - texto igual (ou muito parecido) e
+  - diferença de `start` pequena (por exemplo, menos de 1 segundo).
+- Se for o caso, ignore o novo segmento (para evitar duplicação causada pela sobreposição).
+Uma regra simples pode ser:
+- se já houver um segmento com o MESMO texto e |start_new - start_existente| < 1.0, não insira o novo.
+
+ENDPOINTS DA API
+----------------
+Quero pelo menos os seguintes endpoints FastAPI:
+
+1) POST /session
+   - Cria uma nova sessão de gravação.
+   - Gera um `session_id` (UUID4, por exemplo).
+   - Retorna JSON:
+     {
+       "session_id": "...",
+       "message": "session created"
+     }
+
+2) POST /session/{session_id}/chunk
+   - Recebe:
+     - path param: `session_id`
+     - form-data:
+       - `file`: arquivo de áudio (chunk de ~30s, formatos comuns: .mp3, .wav, .m4a)
+       - `chunk_index`: int
+       - `start_global_seconds`: float (tempo em segundos em que esse chunk começa na conversa)
+   - Valida se a sessão existe.
+   - Valida tamanho do arquivo (pode limitar a, por exemplo, < 20 MB só por segurança).
+   - Chama a API da OpenAI com:
+         model="gpt-4o-transcribe-diarize",
+         response_format="diarized_json",
+         language="pt"
+   - Para cada `segment` retornado:
+       - calcula `global_start` e `global_end`
+       - aplica a regra simples de deduplicação (por texto + start próximo)
+       - adiciona o segmento em `SessionState.segments`
+   - Retorna algo como:
+     {
+       "session_id": "...",
+       "chunk_index": 1,
+       "segments_added": <número>,
+       "segments_total": <total na sessão após inserir>
+     }
+
+3) GET /session/{session_id}/transcript
+   - Retorna a transcrição completa já conhecida até o momento.
+   - Deve:
+     - buscar a sessão
+     - ordenar `segments` pelo campo `start`
+     - montar:
+       - uma string de texto simples concatenando `segment.text` com espaço ou quebra de linha;
+       - e também devolver a lista de segmentos, caso eu queira usar diarização depois.
+   - Exemplo de resposta:
+     {
+       "session_id": "...",
+       "plain_text": "Texto completo da conversa já transcrita...",
+       "segments": [
+         {
+           "speaker_label": "A",
+           "start": 0.0,
+           "end": 3.2,
+           "text": "Bom dia, tudo bem?"
+         },
+         {
+           "speaker_label": "B",
+           "start": 3.2,
+           "end": 7.1,
+           "text": "Estou com dor abdominal há três dias."
+         }
+       ]
+     }
+
+4) (Opcional, mas desejado) DELETE /session/{session_id}
+   - Remove a sessão da memória (para liberar recursos).
+   - Só precisa apagar `SESSIONS[session_id]` se existir.
+
+ESTRUTURA E BOAS PRÁTICAS
+-------------------------
+- Use Pydantic models para:
+  - criação de sessão (resposta),
+  - retorno de transcrição (plain_text + segments),
+  - estrutura de `Segment`.
+- Organize o código em funções:
+  - uma função helper para chamar a OpenAI e retornar os segments diarizados a partir de um arquivo.
+  - uma função helper para inserir segmentos no estado da sessão aplicando a lógica de deduplicação.
+- Documente os endpoints com docstrings e tipos, para o Swagger do FastAPI ficar legível.
+
+COMPORTAMENTO ESPERADO
+----------------------
+- O sistema deve ser capaz de receber vários chunks para o mesmo `session_id`, possivelmente fora de ordem, mas no uso típico o cliente enviará `chunk_index` em ordem crescente.
+- A qualquer momento, se eu chamar `GET /session/{session_id}/transcript`, devo receber:
+  - um texto consolidado (plain_text), que é basicamente a soma dos textos já transcritos em ordem cronológica;
+  - e os segmentos com `speaker_label` + timestamps, que podem ser usados depois para rotular como Médico/Paciente.
+
+Gere todo o código necessário para rodar esse backend no Replit (incluindo main.py, requirements.txt e um comando de execução com uvicorn se for preciso).
