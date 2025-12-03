@@ -43,6 +43,7 @@
             gap: 15px;
             justify-content: center;
             margin-bottom: 25px;
+            flex-wrap: wrap;
         }
 
         .btn {
@@ -78,6 +79,29 @@
             box-shadow: 0 5px 20px rgba(244, 92, 67, 0.4);
         }
 
+        .btn-export {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 12px 25px;
+            font-size: 0.95rem;
+        }
+
+        .btn-export:hover:not(:disabled) {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 20px rgba(102, 126, 234, 0.4);
+        }
+
+        .btn-clear {
+            background: #f0f0f0;
+            color: #666;
+            padding: 12px 25px;
+            font-size: 0.95rem;
+        }
+
+        .btn-clear:hover:not(:disabled) {
+            background: #e0e0e0;
+        }
+
         .btn:disabled {
             opacity: 0.5;
             cursor: not-allowed;
@@ -111,6 +135,17 @@
         .status.error {
             background: #ffebee;
             color: #c62828;
+        }
+
+        .status.recovering {
+            background: #fff8e1;
+            color: #f57f17;
+            animation: pulse 1s infinite;
+        }
+
+        .status.restored {
+            background: #e3f2fd;
+            color: #1565c0;
         }
 
         @keyframes pulse {
@@ -229,6 +264,16 @@
             color: #667eea;
         }
 
+        .segment-speaker.speaker-a { color: #667eea; }
+        .segment-speaker.speaker-b { color: #11998e; }
+        .segment-speaker.speaker-c { color: #eb3349; }
+        .segment-speaker.speaker-d { color: #f57f17; }
+
+        .segment.speaker-a { border-left-color: #667eea; }
+        .segment.speaker-b { border-left-color: #11998e; }
+        .segment.speaker-c { border-left-color: #eb3349; }
+        .segment.speaker-d { border-left-color: #f57f17; }
+
         .segment-time {
             color: #999;
         }
@@ -250,6 +295,49 @@
             text-align: center;
             margin-top: 5px;
         }
+
+        .secondary-controls {
+            display: flex;
+            gap: 10px;
+            justify-content: center;
+            margin-top: 15px;
+            flex-wrap: wrap;
+        }
+
+        .error-banner {
+            background: #ffebee;
+            border: 1px solid #ffcdd2;
+            color: #c62828;
+            padding: 10px 15px;
+            border-radius: 8px;
+            margin-bottom: 15px;
+            display: none;
+            font-size: 0.9rem;
+        }
+
+        .error-banner.visible {
+            display: block;
+        }
+
+        .recovery-count {
+            font-size: 0.75rem;
+            color: #888;
+            text-align: center;
+            margin-top: 5px;
+        }
+
+        .saved-indicator {
+            font-size: 0.75rem;
+            color: #4caf50;
+            text-align: center;
+            margin-top: 5px;
+            opacity: 0;
+            transition: opacity 0.3s;
+        }
+
+        .saved-indicator.visible {
+            opacity: 1;
+        }
     </style>
 </head>
 <body>
@@ -257,6 +345,8 @@
         <h1>Transcrição de Áudio em Tempo Real</h1>
         
         <div class="card">
+            <div id="errorBanner" class="error-banner"></div>
+
             <div class="controls">
                 <button id="startBtn" class="btn btn-start">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
@@ -282,6 +372,8 @@
             </div>
             
             <div class="progress-info" id="progressInfo" style="display: none;"></div>
+            <div class="recovery-count" id="recoveryCount" style="display: none;"></div>
+            <div class="saved-indicator" id="savedIndicator">Salvo automaticamente</div>
 
             <div class="transcript-container">
                 <div class="transcript-label">
@@ -300,12 +392,27 @@
                 </div>
                 <div class="segments-list" id="segmentsList" style="display: none;"></div>
             </div>
+
+            <div class="secondary-controls">
+                <button id="exportBtn" class="btn btn-export" style="display: none;">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
+                    </svg>
+                    Exportar Transcrição
+                </button>
+                <button id="clearBtn" class="btn btn-clear" style="display: none;">
+                    Limpar Histórico
+                </button>
+            </div>
         </div>
     </div>
 
     <script>
         const CHUNK_DURATION_MS = 30000;
         const MAX_CHUNK_RETRIES = 3;
+        const MAX_RECOVERY_ATTEMPTS = 5;
+        const STORAGE_KEY = 'transcription_data';
+        const SESSION_KEY = 'transcription_session';
 
         let audioStream = null;
         let mediaRecorder = null;
@@ -317,7 +424,11 @@
         let wakeLock = null;
         let pendingChunks = [];
         let processingQueue = false;
-        let chunkStartTime = 0;
+        let recoveryAttempts = 0;
+        let currentTranscript = { plain_text: '', segments: [] };
+        let lastSaveTime = 0;
+        let healthCheckInterval = null;
+        let needsRecovery = false;
 
         const startBtn = document.getElementById('startBtn');
         const stopBtn = document.getElementById('stopBtn');
@@ -329,9 +440,122 @@
         const segmentsContainer = document.getElementById('segmentsContainer');
         const segmentsList = document.getElementById('segmentsList');
         const progressInfo = document.getElementById('progressInfo');
+        const errorBanner = document.getElementById('errorBanner');
+        const recoveryCount = document.getElementById('recoveryCount');
+        const savedIndicator = document.getElementById('savedIndicator');
+        const exportBtn = document.getElementById('exportBtn');
+        const clearBtn = document.getElementById('clearBtn');
 
         startBtn.addEventListener('click', startRecording);
         stopBtn.addEventListener('click', stopRecording);
+        exportBtn.addEventListener('click', exportTranscript);
+        clearBtn.addEventListener('click', clearHistory);
+
+        window.addEventListener('load', restoreFromStorage);
+
+        function saveToStorage() {
+            try {
+                const data = {
+                    transcript: currentTranscript,
+                    sessionId: sessionId,
+                    timestamp: Date.now()
+                };
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+                lastSaveTime = Date.now();
+                
+                savedIndicator.classList.add('visible');
+                setTimeout(() => savedIndicator.classList.remove('visible'), 2000);
+                
+                console.log('Transcription saved to localStorage');
+            } catch (e) {
+                console.error('Failed to save to localStorage:', e);
+            }
+        }
+
+        function restoreFromStorage() {
+            try {
+                const saved = localStorage.getItem(STORAGE_KEY);
+                if (saved) {
+                    const data = JSON.parse(saved);
+                    
+                    const hourAgo = Date.now() - (60 * 60 * 1000);
+                    if (data.timestamp > hourAgo && data.transcript) {
+                        currentTranscript = data.transcript;
+                        sessionId = data.sessionId;
+                        
+                        transcriptBox.textContent = currentTranscript.plain_text || '';
+                        renderSegments(currentTranscript.segments || []);
+                        
+                        if (currentTranscript.segments && currentTranscript.segments.length > 0) {
+                            segmentsContainer.classList.add('visible');
+                            chunkCounter.textContent = `${currentTranscript.segments.length} segmentos (restaurado)`;
+                            updateUI('restored', 'Transcrição anterior restaurada. Clique para continuar ou iniciar nova gravação.');
+                            showExportButtons();
+                        }
+                        
+                        console.log('Transcription restored from localStorage');
+                    }
+                }
+            } catch (e) {
+                console.error('Failed to restore from localStorage:', e);
+            }
+        }
+
+        function showExportButtons() {
+            if (currentTranscript.plain_text || (currentTranscript.segments && currentTranscript.segments.length > 0)) {
+                exportBtn.style.display = 'flex';
+                clearBtn.style.display = 'flex';
+            }
+        }
+
+        function hideExportButtons() {
+            exportBtn.style.display = 'none';
+            clearBtn.style.display = 'none';
+        }
+
+        function exportTranscript() {
+            let content = '# Transcrição de Áudio\n';
+            content += `Data: ${new Date().toLocaleString('pt-BR')}\n\n`;
+            
+            content += '## Texto Completo\n\n';
+            content += currentTranscript.plain_text || '(vazio)';
+            content += '\n\n';
+            
+            content += '## Segmentos com Diarização\n\n';
+            if (currentTranscript.segments && currentTranscript.segments.length > 0) {
+                currentTranscript.segments.forEach(seg => {
+                    const startTime = formatTime(seg.start);
+                    const endTime = formatTime(seg.end);
+                    content += `[${startTime} - ${endTime}] Falante ${seg.speaker_label}: ${seg.text}\n`;
+                });
+            } else {
+                content += '(sem segmentos)';
+            }
+            
+            const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `transcricao_${new Date().toISOString().slice(0, 10)}.md`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        }
+
+        function clearHistory() {
+            if (confirm('Tem certeza que deseja limpar todo o histórico de transcrição?')) {
+                localStorage.removeItem(STORAGE_KEY);
+                localStorage.removeItem(SESSION_KEY);
+                currentTranscript = { plain_text: '', segments: [] };
+                transcriptBox.textContent = '';
+                segmentsList.innerHTML = '';
+                segmentsContainer.classList.remove('visible');
+                chunkCounter.textContent = '';
+                hideExportButtons();
+                updateUI('idle', 'Histórico limpo. Clique em "Iniciar Gravação" para começar');
+            }
+        }
 
         async function requestWakeLock() {
             if ('wakeLock' in navigator) {
@@ -369,8 +593,112 @@
         document.addEventListener('visibilitychange', async () => {
             if (document.visibilityState === 'visible' && isRecording) {
                 await requestWakeLock();
+                checkRecorderHealth();
             }
         });
+
+        function showError(message) {
+            errorBanner.textContent = message;
+            errorBanner.classList.add('visible');
+        }
+
+        function hideError() {
+            errorBanner.classList.remove('visible');
+        }
+
+        async function acquireMicrophone() {
+            try {
+                if (audioStream) {
+                    audioStream.getTracks().forEach(track => track.stop());
+                }
+                
+                audioStream = await navigator.mediaDevices.getUserMedia({ 
+                    audio: {
+                        echoCancellation: true,
+                        noiseSuppression: true,
+                        sampleRate: 44100
+                    } 
+                });
+
+                const audioTrack = audioStream.getAudioTracks()[0];
+                
+                audioTrack.onended = () => {
+                    console.log('Audio track ended unexpectedly');
+                    if (isRecording) {
+                        handleRecorderFailure('Microfone desconectado');
+                    }
+                };
+
+                audioTrack.onmute = () => {
+                    console.log('Audio track muted');
+                };
+
+                audioTrack.onunmute = () => {
+                    console.log('Audio track unmuted');
+                };
+
+                console.log('Microphone acquired successfully');
+                return true;
+            } catch (error) {
+                console.error('Failed to acquire microphone:', error);
+                return false;
+            }
+        }
+
+        async function handleRecorderFailure(reason) {
+            console.log(`Recorder failure: ${reason}`);
+            
+            if (recoveryAttempts >= MAX_RECOVERY_ATTEMPTS) {
+                showError(`Gravação parou: ${reason}. Máximo de tentativas de recuperação atingido.`);
+                updateUI('error', 'Gravação interrompida. Transcrição salva automaticamente.');
+                isRecording = false;
+                saveToStorage();
+                showExportButtons();
+                return;
+            }
+
+            recoveryAttempts++;
+            recoveryCount.textContent = `Tentativas de recuperação: ${recoveryAttempts}/${MAX_RECOVERY_ATTEMPTS}`;
+            recoveryCount.style.display = 'block';
+            
+            updateUI('recovering', `Reconectando microfone... (tentativa ${recoveryAttempts})`);
+            
+            const backoffMs = Math.min(1000 * Math.pow(2, recoveryAttempts - 1), 10000);
+            await new Promise(resolve => setTimeout(resolve, backoffMs));
+            
+            const success = await acquireMicrophone();
+            
+            if (success && isRecording) {
+                needsRecovery = false;
+                hideError();
+                updateUI('recording');
+                startNewChunkRecording();
+                console.log('Recovery successful');
+            } else if (isRecording) {
+                handleRecorderFailure('Falha ao reconectar microfone');
+            }
+        }
+
+        function checkRecorderHealth() {
+            if (!isRecording) return;
+            
+            if (!audioStream || audioStream.getAudioTracks().length === 0) {
+                if (!needsRecovery) {
+                    needsRecovery = true;
+                    handleRecorderFailure('Stream de áudio perdido');
+                }
+                return;
+            }
+            
+            const track = audioStream.getAudioTracks()[0];
+            if (track.readyState === 'ended') {
+                if (!needsRecovery) {
+                    needsRecovery = true;
+                    handleRecorderFailure('Track de áudio finalizado');
+                }
+                return;
+            }
+        }
 
         function createMediaRecorder(capturedChunkIndex, capturedStartTime) {
             if (!audioStream) return null;
@@ -386,6 +714,13 @@
             recorder.ondataavailable = (event) => {
                 if (event.data.size > 0) {
                     chunks.push(event.data);
+                }
+            };
+            
+            recorder.onerror = (event) => {
+                console.error('MediaRecorder error:', event.error);
+                if (isRecording) {
+                    handleRecorderFailure(`Erro no gravador: ${event.error?.name || 'desconhecido'}`);
                 }
             };
             
@@ -411,41 +746,59 @@
         }
 
         function startNewChunkRecording() {
-            if (!isRecording || !audioStream) return;
+            if (!isRecording || !audioStream || needsRecovery) return;
             
             const currentChunkIndex = chunkIndex;
             const currentStartTime = Date.now() - recordingStartTime;
             
             chunkIndex++;
             
-            mediaRecorder = createMediaRecorder(currentChunkIndex, currentStartTime);
-            
-            if (mediaRecorder) {
-                mediaRecorder.start();
-                console.log(`Started recording chunk ${currentChunkIndex} at ${(currentStartTime / 1000).toFixed(1)}s`);
+            try {
+                mediaRecorder = createMediaRecorder(currentChunkIndex, currentStartTime);
                 
-                setTimeout(() => {
-                    if (mediaRecorder && mediaRecorder.state === 'recording' && isRecording) {
-                        mediaRecorder.stop();
-                        startNewChunkRecording();
-                    }
-                }, CHUNK_DURATION_MS);
+                if (mediaRecorder) {
+                    mediaRecorder.start();
+                    console.log(`Started recording chunk ${currentChunkIndex} at ${(currentStartTime / 1000).toFixed(1)}s`);
+                    
+                    setTimeout(() => {
+                        if (mediaRecorder && mediaRecorder.state === 'recording' && isRecording) {
+                            try {
+                                mediaRecorder.stop();
+                                startNewChunkRecording();
+                            } catch (e) {
+                                console.error('Error stopping recorder:', e);
+                                if (isRecording) {
+                                    handleRecorderFailure('Erro ao parar gravador');
+                                }
+                            }
+                        }
+                    }, CHUNK_DURATION_MS);
+                }
+            } catch (e) {
+                console.error('Error starting recorder:', e);
+                if (isRecording) {
+                    handleRecorderFailure('Erro ao iniciar gravador');
+                }
             }
         }
 
         async function startRecording() {
             try {
-                audioStream = await navigator.mediaDevices.getUserMedia({ 
-                    audio: {
-                        echoCancellation: true,
-                        noiseSuppression: true,
-                        sampleRate: 44100
-                    } 
-                });
+                hideError();
+                recoveryAttempts = 0;
+                recoveryCount.style.display = 'none';
+                hideExportButtons();
+
+                const micSuccess = await acquireMicrophone();
+                if (!micSuccess) {
+                    throw new Error('Não foi possível acessar o microfone');
+                }
 
                 const response = await fetch('/session', { method: 'POST' });
                 const data = await response.json();
                 sessionId = data.session_id;
+                
+                localStorage.setItem(SESSION_KEY, sessionId);
 
                 transcriptBox.textContent = '';
                 segmentsList.innerHTML = '';
@@ -454,6 +807,7 @@
                 chunkIndex = 0;
                 pendingChunks = [];
                 processingQueue = false;
+                currentTranscript = { plain_text: '', segments: [] };
 
                 await requestWakeLock();
 
@@ -463,11 +817,18 @@
                 updateUI('recording');
                 startTimer();
                 
+                needsRecovery = false;
                 startNewChunkRecording();
+                
+                if (healthCheckInterval) {
+                    clearInterval(healthCheckInterval);
+                }
+                healthCheckInterval = setInterval(checkRecorderHealth, 5000);
 
             } catch (error) {
                 console.error('Erro ao iniciar gravação:', error);
                 updateUI('error', 'Erro ao acessar o microfone. Verifique as permissões.');
+                showError(error.message);
             }
         }
 
@@ -475,10 +836,20 @@
             if (!isRecording) return;
 
             isRecording = false;
+            needsRecovery = false;
             clearInterval(timerInterval);
+            
+            if (healthCheckInterval) {
+                clearInterval(healthCheckInterval);
+                healthCheckInterval = null;
+            }
 
             if (mediaRecorder && mediaRecorder.state === 'recording') {
-                mediaRecorder.stop();
+                try {
+                    mediaRecorder.stop();
+                } catch (e) {
+                    console.error('Error stopping mediaRecorder:', e);
+                }
             }
 
             await new Promise(resolve => setTimeout(resolve, 500));
@@ -495,9 +866,14 @@
             await waitForQueueCompletion();
 
             await fetchTranscript();
-            updateUI('idle', 'Gravação encerrada. Veja a transcrição abaixo.');
+            
+            saveToStorage();
+            
+            updateUI('idle', 'Gravação encerrada. Transcrição salva automaticamente.');
             progressInfo.style.display = 'none';
+            recoveryCount.style.display = 'none';
             segmentsContainer.classList.add('visible');
+            showExportButtons();
         }
 
         async function waitForQueueCompletion() {
@@ -526,6 +902,7 @@
                     await new Promise(resolve => setTimeout(resolve, 2000));
                 } else if (!success) {
                     console.error(`Chunk ${chunk.index} failed after ${MAX_CHUNK_RETRIES} retries`);
+                    showError(`Falha ao processar chunk ${chunk.index}. Alguns trechos podem estar faltando.`);
                 }
             }
             
@@ -558,6 +935,8 @@
                     
                     await fetchTranscript();
                     
+                    saveToStorage();
+                    
                     if (isRecording) {
                         progressInfo.textContent = `Chunk ${chunk.index + 1} processado`;
                     }
@@ -581,8 +960,13 @@
                 const response = await fetch(`/session/${sessionId}/transcript`);
                 if (response.ok) {
                     const data = await response.json();
-                    transcriptBox.textContent = data.plain_text || '';
-                    renderSegments(data.segments || []);
+                    currentTranscript = {
+                        plain_text: data.plain_text || '',
+                        segments: data.segments || []
+                    };
+                    
+                    transcriptBox.textContent = currentTranscript.plain_text;
+                    renderSegments(currentTranscript.segments);
                     
                     transcriptBox.scrollTop = transcriptBox.scrollHeight;
                 }
@@ -592,15 +976,18 @@
         }
 
         function renderSegments(segments) {
-            segmentsList.innerHTML = segments.map(seg => `
-                <div class="segment">
-                    <div class="segment-header">
-                        <span class="segment-speaker">Falante ${seg.speaker_label}</span>
-                        <span class="segment-time">${formatTime(seg.start)} - ${formatTime(seg.end)}</span>
+            segmentsList.innerHTML = segments.map(seg => {
+                const speakerClass = `speaker-${seg.speaker_label.toLowerCase()}`;
+                return `
+                    <div class="segment ${speakerClass}">
+                        <div class="segment-header">
+                            <span class="segment-speaker ${speakerClass}">Falante ${seg.speaker_label}</span>
+                            <span class="segment-time">${formatTime(seg.start)} - ${formatTime(seg.end)}</span>
+                        </div>
+                        <div class="segment-text">${seg.text}</div>
                     </div>
-                    <div class="segment-text">${seg.text}</div>
-                </div>
-            `).join('');
+                `;
+            }).join('');
         }
 
         function formatTime(seconds) {
@@ -621,6 +1008,17 @@
                 case 'processing':
                     status.className = 'status processing';
                     status.textContent = message || 'Processando...';
+                    break;
+                case 'recovering':
+                    status.className = 'status recovering';
+                    status.textContent = message || 'Recuperando conexão...';
+                    break;
+                case 'restored':
+                    startBtn.disabled = false;
+                    stopBtn.disabled = true;
+                    status.className = 'status restored';
+                    status.textContent = message || 'Transcrição restaurada';
+                    timer.style.display = 'none';
                     break;
                 case 'idle':
                     startBtn.disabled = false;

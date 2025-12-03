@@ -1,11 +1,11 @@
 # Audio Transcription & Diarization API
 
 ## Overview
-Backend FastAPI para transcrição de áudio em tempo real com identificação de segmentos usando o modelo whisper-1 da OpenAI.
+Backend FastAPI para transcrição de áudio em tempo real com identificação de falantes usando o modelo gpt-4o-transcribe-diarize da OpenAI.
 
 O sistema recebe chunks de áudio de uma conversa (a cada ~30 segundos), processa cada chunk pela API da OpenAI, e armazena os segmentos diarizados em memória. Suporta sobreposição entre chunks com deduplicação automática.
 
-Inclui um frontend web para gravação e visualização em tempo real.
+Inclui um frontend web robusto para gravação e visualização em tempo real com proteção contra perda de dados.
 
 ## Project Structure
 ```
@@ -14,18 +14,23 @@ Inclui um frontend web para gravação e visualização em tempo real.
 ├── models.py         # Pydantic models for API requests/responses
 ├── requirements.txt  # Python dependencies
 ├── static/
-│   └── index.html    # Frontend web interface
+│   └── index.html    # Frontend web interface with reliability features
 └── replit.md         # This documentation file
 ```
 
 ## Frontend Features
 - Interface simples com botões Iniciar/Encerrar gravação
 - Captura de áudio do microfone usando MediaRecorder API
-- Envio automático de chunks a cada 25 segundos (com 5s de sobreposição)
-- Exibição da transcrição em tempo real
-- Visualização detalhada dos segmentos com diarização (falantes)
+- Envio automático de chunks a cada 30 segundos
+- Exibição da transcrição em tempo real com cores por falante
+- Visualização detalhada dos segmentos com diarização (Falante A, B, etc.)
 - Wake Lock API para manter gravação ativa em segundo plano
 - Retry automático para chunks que falharem
+- **Recuperação automática do microfone** se houver desconexão
+- **Persistência local** - transcrição salva no localStorage automaticamente
+- **Restauração de dados** ao recarregar a página (dados das últimas 1h)
+- **Exportar transcrição** como arquivo Markdown
+- **Indicadores visuais** de status, erro e recuperação
 
 ## API Endpoints
 
