@@ -24,6 +24,8 @@ Inclui um frontend web para gravação e visualização em tempo real.
 - Envio automático de chunks a cada 25 segundos (com 5s de sobreposição)
 - Exibição da transcrição em tempo real
 - Visualização detalhada dos segmentos com diarização (falantes)
+- Wake Lock API para manter gravação ativa em segundo plano
+- Retry automático para chunks que falharem
 
 ## API Endpoints
 
@@ -75,6 +77,9 @@ uvicorn main:app --host 0.0.0.0 --port 5000 --reload
 ```
 
 ## Recent Changes
+- 2025-12-03: Added audio conversion with ffmpeg for more reliable transcription (converts WebM to MP3 on failure)
+- 2025-12-03: Added retry logic for failed chunks in backend and frontend
+- 2025-12-03: Added Wake Lock API support to prevent browser from sleeping during recording
 - 2025-12-03: Changed transcription model from gpt-4o-transcribe to whisper-1 (gpt-4o-transcribe doesn't support verbose_json format needed for segment timestamps)
 - 2025-12-03: Added frontend web interface with real-time transcription
 - 2025-12-03: Initial implementation with all core endpoints

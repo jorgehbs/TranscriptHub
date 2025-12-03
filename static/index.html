@@ -298,6 +298,7 @@
         const CHUNK_DURATION_MS = 30000;
         const CHUNK_INTERVAL_MS = 25000;
         const OVERLAP_MS = CHUNK_DURATION_MS - CHUNK_INTERVAL_MS;
+        const MAX_CHUNK_RETRIES = 3;
 
         let mediaRecorder = null;
         let audioChunks = [];
@@ -308,6 +309,8 @@
         let timerInterval = null;
         let chunkInterval = null;
         let allAudioData = [];
+        let wakeLock = null;
+        let failedChunks = [];
 
         const startBtn = document.getElementById('startBtn');
         const stopBtn = document.getElementById('stopBtn');
@@ -321,6 +324,37 @@
 
         startBtn.addEventListener('click', startRecording);
         stopBtn.addEventListener('click', stopRecording);
+
+        async function requestWakeLock() {
+            if ('wakeLock' in navigator) {
+                try {
+                    wakeLock = await navigator.wakeLock.request('screen');
+                    console.log('Wake lock acquired');
+                    wakeLock.addEventListener('release', () => {
+                        console.log('Wake lock released');
+                    });
+                } catch (err) {
+                    console.log('Wake lock not available:', err);
+                }
+            }
+        }
+
+        async function releaseWakeLock() {
+            if (wakeLock) {
+                try {
+                    await wakeLock.release();
+                    wakeLock = null;
+                } catch (err) {
+                    console.log('Error releasing wake lock:', err);
+                }
+            }
+        }
+
+        document.addEventListener('visibilitychange', async () => {
+            if (document.visibilityState === 'visible' && isRecording) {
+                await requestWakeLock();
+            }
+        });
 
         async function startRecording() {
             try {
@@ -342,6 +376,9 @@
                 chunkCounter.textContent = '';
                 chunkIndex = 0;
                 allAudioData = [];
+                failedChunks = [];
+
+                await requestWakeLock();
 
                 mediaRecorder = new MediaRecorder(stream, {
                     mimeType: 'audio/webm;codecs=opus'
@@ -393,6 +430,8 @@
                 mediaRecorder.stream.getTracks().forEach(track => track.stop());
             }
 
+            await releaseWakeLock();
+
             updateUI('processing', 'Processando último chunk...');
 
             await new Promise(resolve => setTimeout(resolve, 500));
@@ -401,15 +440,22 @@
                 await sendChunk(true);
             }
 
+            if (failedChunks.length > 0) {
+                updateUI('processing', `Reenviando ${failedChunks.length} chunks que falharam...`);
+                await retryFailedChunks();
+            }
+
             await fetchTranscript();
             updateUI('idle', 'Gravação encerrada. Veja a transcrição abaixo.');
             segmentsContainer.classList.add('visible');
         }
 
-        async function sendChunk(isFinal = false) {
+        async function sendChunk(isFinal = false, retryAttempt = 0) {
             if (audioChunks.length === 0) return;
 
             const chunkBlob = new Blob(audioChunks, { type: 'audio/webm' });
+            const currentChunkIndex = chunkIndex;
+            const startGlobalSeconds = (currentChunkIndex * CHUNK_INTERVAL_MS) / 1000;
             
             if (!isFinal) {
                 const keepChunks = Math.ceil((OVERLAP_MS / 1000));
@@ -418,15 +464,13 @@
                 audioChunks = [];
             }
 
-            const startGlobalSeconds = (chunkIndex * CHUNK_INTERVAL_MS) / 1000;
-
             const formData = new FormData();
-            formData.append('file', chunkBlob, `chunk_${chunkIndex}.webm`);
-            formData.append('chunk_index', chunkIndex);
+            formData.append('file', chunkBlob, `chunk_${currentChunkIndex}.webm`);
+            formData.append('chunk_index', currentChunkIndex);
             formData.append('start_global_seconds', startGlobalSeconds);
 
             try {
-                updateUI('processing', `Processando chunk ${chunkIndex + 1}...`);
+                updateUI('processing', `Processando chunk ${currentChunkIndex + 1}...`);
 
                 const response = await fetch(`/session/${sessionId}/chunk`, {
                     method: 'POST',
@@ -444,11 +488,53 @@
                         updateUI('recording');
                     }
                 } else {
-                    const error = await response.json();
-                    console.error('Erro ao processar chunk:', error);
+                    console.error('Erro ao processar chunk:', response.status);
+                    if (retryAttempt < MAX_CHUNK_RETRIES) {
+                        console.log(`Tentando novamente chunk ${currentChunkIndex} (tentativa ${retryAttempt + 1})`);
+                        await new Promise(resolve => setTimeout(resolve, 1000));
+                        failedChunks.push({ blob: chunkBlob, index: currentChunkIndex, startGlobalSeconds });
+                    }
+                    chunkIndex++;
                 }
             } catch (error) {
                 console.error('Erro ao enviar chunk:', error);
+                if (retryAttempt < MAX_CHUNK_RETRIES) {
+                    failedChunks.push({ blob: chunkBlob, index: currentChunkIndex, startGlobalSeconds });
+                }
+                chunkIndex++;
+            }
+        }
+
+        async function retryFailedChunks() {
+            const chunksToRetry = [...failedChunks];
+            failedChunks = [];
+
+            for (const chunk of chunksToRetry) {
+                const formData = new FormData();
+                formData.append('file', chunk.blob, `chunk_${chunk.index}_retry.webm`);
+                formData.append('chunk_index', chunk.index);
+                formData.append('start_global_seconds', chunk.startGlobalSeconds);
+
+                try {
+                    updateUI('processing', `Reenviando chunk ${chunk.index + 1}...`);
+                    
+                    const response = await fetch(`/session/${sessionId}/chunk`, {
+                        method: 'POST',
+                        body: formData
+                    });
+
+                    if (response.ok) {
+                        const result = await response.json();
+                        chunkCounter.textContent = `${result.segments_total} segmentos`;
+                        console.log(`Chunk ${chunk.index} reenviado com sucesso`);
+                    } else {
+                        console.error(`Falha ao reenviar chunk ${chunk.index}`);
+                    }
+                } catch (error) {
+                    console.error(`Erro ao reenviar chunk ${chunk.index}:`, error);
+                }
+
+                await new Promise(resolve => setTimeout(resolve, 500));
             }
         }
 
