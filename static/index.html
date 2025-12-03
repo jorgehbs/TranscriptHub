@@ -330,8 +330,12 @@
                 try {
                     wakeLock = await navigator.wakeLock.request('screen');
                     console.log('Wake lock acquired');
-                    wakeLock.addEventListener('release', () => {
+                    wakeLock.addEventListener('release', async () => {
                         console.log('Wake lock released');
+                        if (isRecording) {
+                            console.log('Re-requesting wake lock...');
+                            await requestWakeLock();
+                        }
                     });
                 } catch (err) {
                     console.log('Wake lock not available:', err);
