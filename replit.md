@@ -47,6 +47,11 @@ Upload and process an audio chunk.
 Get the current transcript with diarization.
 - Returns: `{ session_id, plain_text, segments[] }`
 
+### POST /session/{session_id}/summary
+Generate structured medical summary from the diarized transcript.
+- Uses GPT-4 to analyze the dialogue and create a medical document
+- Returns: `{ session_id, summary }` (markdown format)
+
 ### DELETE /session/{session_id}
 Delete a session and free memory.
 - Returns: `{ session_id, message }`
@@ -82,6 +87,9 @@ uvicorn main:app --host 0.0.0.0 --port 5000 --reload
 ```
 
 ## Recent Changes
+- 2025-12-03: **Medical Summary** - Added automatic medical summary generation using GPT-4 after transcription
+- 2025-12-03: Summary follows structured medical format (queixa, história, medicações, diagnósticos, etc.)
+- 2025-12-03: Summary is saved to localStorage and included in exported markdown
 - 2025-12-03: **Critical fix** - Fixed recursive bug in checkRecorderHealth/startNewChunkRecording that caused recording deadlock
 - 2025-12-03: Added needsRecovery flag to prevent recovery loop conflicts
 - 2025-12-03: Fixed health check interval tracking - now properly cleared on stop to prevent timer leaks

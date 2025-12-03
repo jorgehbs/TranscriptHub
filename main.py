@@ -27,6 +27,7 @@ from models import (
     ChunkProcessResponse,
     TranscriptResponse,
     DeleteSessionResponse,
+    SummaryResponse,
 )
 
 logging.basicConfig(level=logging.INFO)
@@ -415,6 +416,203 @@ async def get_transcript(session_id: str):
         session_id=session_id,
         plain_text=plain_text,
         segments=sorted_segments
+    )
+
+
+MEDICAL_SUMMARY_PROMPT = """Você é um assistente médico especializado em documentação clínica. Analise o diálogo abaixo entre médico e paciente e gere um resumo estruturado de atendimento médico.
+
+REGRAS IMPORTANTES:
+1. Inclua APENAS as seções que tiverem informações explicitamente mencionadas no diálogo
+2. OMITA COMPLETAMENTE qualquer seção que não tenha informações no diálogo - não mencione a seção de forma alguma
+3. Use nomes de medicamentos reais e válidos em português
+4. Para hipóteses diagnósticas, use códigos CID-10 válidos
+5. Não adicione comentários, saudações ou explicações - apenas o documento solicitado
+
+FORMATO DO DOCUMENTO:
+
+## Queixa e Duração:
+Queixa principal do paciente resumida em no máximo 3 palavras e duração dos sintomas (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente)
+Formato: texto corrido
+
+## História da Doença Atual:
+História detalhada da doença atual, incluindo sintomas, fatores de melhora e piora, medicações utilizadas para os sintomas, entre outros. Incluir queixas, sintomas e informações sobre o estado emocional/psicológico, caso estejam presentes (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Formato: texto corrido
+
+## Medicações em uso:
+Medicações em uso, com nome, dosagem e posologias (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Utilize nomes de medicamentos reais e válidos em português.
+Formato: lista
+
+## História pregressa:
+Histórico pessoal de doenças e comorbidades, inclusive com base nas medicações em uso. 
+Considerar diagnósticos e cirurgias passadas (histórico). 
+Considerar diagnósticos ativos.
+Incluir alergias, se presente.
+(incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Formato: texto corrido
+
+## História Vacinal:
+Histórico de vacinas recebidas pelo paciente e/ou informações sobre vacinas faltantes (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Formato: texto corrido
+
+## História Familiar:
+Histórico de doenças em familiares (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Formato: texto corrido
+
+## História Social e Hábitos de Vida:
+Informações sobre estado conjugal, profissão, tipo de moradia, com quem reside, se tem acesso a infraestruturas de higiene, tipo de transporte que utiliza, questões financeiras (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente)
+Informações sobre hábitos de vida do paciente: atividade física, alimentação, sono, uso de tabaco, álcool e outras drogas, hábitos urinários e de evacuações, entre outros (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente)
+Formato: texto corrido
+
+## Exame físico:
+Descrever aqui os achados do exame físico, incluindo aparência, aspecto, estado geral, estado mental, alterações de pele e anexos, exames direcionados por sistema. Incluir dados antropométricos e sinais vitais. (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Formato: texto corrido
+
+## Resultado de Exames:
+Inserir aqui todos os resultados de exames complementares, com data, nome do exame e valores. (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Formato: lista
+
+## Hipóteses Diagnósticas:
+Diagnósticos confirmados e hipóteses diagnósticas, usando código CID-10, inclusive com base nas medicações em uso. Forma da resposta: código CID-10: descrição do código
+Formato: lista
+
+## Medicações Prescritas:
+Medicações que foram prescritas, com nome, dosagem e posologia. (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Formato: lista
+
+## Orientações:
+Orientações dadas ao paciente. (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Formato: lista 
+
+## Exames Complementares:
+Exames complementares que foram solicitados para o paciente realizar. (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Formato: lista
+
+## Atestado:
+Descrever aqui o atestado médico com número de dias de afastamento que foi prescrito ao paciente (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Formato: texto corrido
+
+## Encaminhamento:
+Descrever aqui caso o paciente tenha sido de fato encaminhado a outro profissional, sinalizar aqui (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Formato: texto corrido
+
+## Resumo:
+Profissão ou onde mora, queixa (em no máximo 3 palavras), hipóteses diagnósticas, exames (resumidos ao extremo), conduta resumida (exames solicitados, orientações e prescrição)
+Formato: texto corrido
+
+---
+
+DIÁLOGO DA CONSULTA:
+
+{dialogue}
+
+---
+
+Gere o documento de atendimento médico seguindo o formato acima. Lembre-se: OMITA COMPLETAMENTE qualquer seção que não tenha informações explícitas no diálogo."""
+
+
+def format_segments_as_dialogue(segments: list) -> str:
+    """
+    Format transcription segments as a dialogue with speaker labels.
+    
+    Args:
+        segments: List of Segment objects sorted by start time
+    
+    Returns:
+        Formatted dialogue string
+    """
+    if not segments:
+        return ""
+    
+    sorted_segments = sorted(segments, key=lambda s: s.start)
+    
+    dialogue_lines = []
+    for seg in sorted_segments:
+        speaker = f"Falante {seg.speaker_label}"
+        dialogue_lines.append(f"{speaker}: {seg.text}")
+    
+    return "\n".join(dialogue_lines)
+
+
+def generate_medical_summary(dialogue: str) -> str:
+    """
+    Generate a structured medical summary from the dialogue using OpenAI GPT-4.
+    
+    Args:
+        dialogue: Formatted dialogue between doctor and patient
+    
+    Returns:
+        Structured medical summary in markdown format
+    """
+    openai_client = get_openai_client()
+    
+    prompt = MEDICAL_SUMMARY_PROMPT.format(dialogue=dialogue)
+    
+    response = openai_client.chat.completions.create(
+        model="gpt-4o",
+        messages=[
+            {
+                "role": "system",
+                "content": "Você é um assistente médico especializado em documentação clínica. Gere documentos de atendimento médico estruturados e precisos."
+            },
+            {
+                "role": "user",
+                "content": prompt
+            }
+        ],
+        temperature=0.3,
+        max_tokens=4000
+    )
+    
+    content = response.choices[0].message.content
+    return content if content else ""
+
+
+@app.post(
+    "/session/{session_id}/summary",
+    response_model=SummaryResponse,
+    summary="Generate medical summary",
+    description="Generates a structured medical summary from the diarized transcription using GPT-4."
+)
+async def generate_summary(session_id: str):
+    """
+    Generate a structured medical summary from the session's transcription.
+    
+    Takes the diarized dialogue and sends it to GPT-4 to create a
+    comprehensive medical document following the specified format.
+    """
+    if session_id not in SESSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Session '{session_id}' not found"
+        )
+    
+    session = SESSIONS[session_id]
+    
+    if not session.segments:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No transcription segments available. Please record audio first."
+        )
+    
+    dialogue = format_segments_as_dialogue(session.segments)
+    
+    logger.info(f"Generating medical summary for session {session_id}")
+    logger.info(f"Dialogue length: {len(dialogue)} characters")
+    
+    try:
+        summary = generate_medical_summary(dialogue)
+        logger.info(f"Summary generated successfully: {len(summary)} characters")
+    except Exception as e:
+        logger.error(f"Error generating summary: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Error generating summary: {str(e)}"
+        )
+    
+    return SummaryResponse(
+        session_id=session_id,
+        summary=summary
     )
 
 

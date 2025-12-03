@@ -53,3 +53,9 @@ class DeleteSessionResponse(BaseModel):
 class ErrorResponse(BaseModel):
     """Error response model."""
     detail: str = Field(..., description="Error description")
+
+
+class SummaryResponse(BaseModel):
+    """Response containing the medical summary."""
+    session_id: str = Field(..., description="The session identifier")
+    summary: str = Field(..., description="Structured medical summary in markdown format")

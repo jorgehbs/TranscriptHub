@@ -338,6 +338,93 @@
         .saved-indicator.visible {
             opacity: 1;
         }
+
+        .summary-container {
+            margin-top: 25px;
+            display: none;
+        }
+
+        .summary-container.visible {
+            display: block;
+        }
+
+        .summary-label {
+            font-weight: 600;
+            color: #333;
+            margin-bottom: 10px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .summary-box {
+            background: #f0f7ff;
+            border: 1px solid #b3d4fc;
+            border-radius: 10px;
+            padding: 20px;
+            max-height: 500px;
+            overflow-y: auto;
+            font-size: 0.95rem;
+            line-height: 1.7;
+            color: #333;
+        }
+
+        .summary-box h2 {
+            color: #1565c0;
+            font-size: 1.1rem;
+            margin-top: 20px;
+            margin-bottom: 10px;
+            border-bottom: 1px solid #b3d4fc;
+            padding-bottom: 5px;
+        }
+
+        .summary-box h2:first-child {
+            margin-top: 0;
+        }
+
+        .summary-box ul {
+            margin-left: 20px;
+            margin-bottom: 10px;
+        }
+
+        .summary-box li {
+            margin-bottom: 5px;
+        }
+
+        .summary-box p {
+            margin-bottom: 10px;
+        }
+
+        .summary-loading {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            padding: 30px;
+            color: #1565c0;
+        }
+
+        .summary-loading .spinner {
+            width: 24px;
+            height: 24px;
+            border: 3px solid #b3d4fc;
+            border-top-color: #1565c0;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        .summary-error {
+            background: #ffebee;
+            border: 1px solid #ffcdd2;
+            color: #c62828;
+            padding: 15px;
+            border-radius: 8px;
+            text-align: center;
+        }
     </style>
 </head>
 <body>
@@ -393,6 +480,16 @@
                 <div class="segments-list" id="segmentsList" style="display: none;"></div>
             </div>
 
+            <div class="summary-container" id="summaryContainer">
+                <div class="summary-label">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="#1565c0">
+                        <path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/>
+                    </svg>
+                    Resumo do Atendimento Médico
+                </div>
+                <div class="summary-box" id="summaryBox"></div>
+            </div>
+
             <div class="secondary-controls">
                 <button id="exportBtn" class="btn btn-export" style="display: none;">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
@@ -426,6 +523,7 @@
         let processingQueue = false;
         let recoveryAttempts = 0;
         let currentTranscript = { plain_text: '', segments: [] };
+        let currentSummary = '';
         let lastSaveTime = 0;
         let healthCheckInterval = null;
         let needsRecovery = false;
@@ -445,6 +543,8 @@
         const savedIndicator = document.getElementById('savedIndicator');
         const exportBtn = document.getElementById('exportBtn');
         const clearBtn = document.getElementById('clearBtn');
+        const summaryContainer = document.getElementById('summaryContainer');
+        const summaryBox = document.getElementById('summaryBox');
 
         startBtn.addEventListener('click', startRecording);
         stopBtn.addEventListener('click', stopRecording);
@@ -457,6 +557,7 @@
             try {
                 const data = {
                     transcript: currentTranscript,
+                    summary: currentSummary,
                     sessionId: sessionId,
                     timestamp: Date.now()
                 };
@@ -482,9 +583,15 @@
                     if (data.timestamp > hourAgo && data.transcript) {
                         currentTranscript = data.transcript;
                         sessionId = data.sessionId;
+                        currentSummary = data.summary || '';
                         
                         transcriptBox.textContent = currentTranscript.plain_text || '';
                         renderSegments(currentTranscript.segments || []);
+                        
+                        if (currentSummary) {
+                            renderSummary(currentSummary);
+                            summaryContainer.classList.add('visible');
+                        }
                         
                         if (currentTranscript.segments && currentTranscript.segments.length > 0) {
                             segmentsContainer.classList.add('visible');
@@ -517,7 +624,14 @@
             let content = '# Transcrição de Áudio\n';
             content += `Data: ${new Date().toLocaleString('pt-BR')}\n\n`;
             
-            content += '## Texto Completo\n\n';
+            if (currentSummary) {
+                content += '# Resumo do Atendimento Médico\n\n';
+                content += currentSummary;
+                content += '\n\n---\n\n';
+            }
+            
+            content += '# Transcrição Completa\n\n';
+            content += '## Texto\n\n';
             content += currentTranscript.plain_text || '(vazio)';
             content += '\n\n';
             
@@ -536,7 +650,7 @@
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
-            a.download = `transcricao_${new Date().toISOString().slice(0, 10)}.md`;
+            a.download = `atendimento_${new Date().toISOString().slice(0, 10)}.md`;
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
@@ -548,13 +662,66 @@
                 localStorage.removeItem(STORAGE_KEY);
                 localStorage.removeItem(SESSION_KEY);
                 currentTranscript = { plain_text: '', segments: [] };
+                currentSummary = '';
                 transcriptBox.textContent = '';
                 segmentsList.innerHTML = '';
                 segmentsContainer.classList.remove('visible');
+                summaryBox.innerHTML = '';
+                summaryContainer.classList.remove('visible');
                 chunkCounter.textContent = '';
                 hideExportButtons();
                 updateUI('idle', 'Histórico limpo. Clique em "Iniciar Gravação" para começar');
             }
+        }
+
+        async function generateSummary() {
+            if (!sessionId || !currentTranscript.segments || currentTranscript.segments.length === 0) {
+                console.log('No segments to generate summary');
+                return;
+            }
+            
+            summaryContainer.classList.add('visible');
+            summaryBox.innerHTML = '<div class="summary-loading"><div class="spinner"></div>Gerando resumo médico...</div>';
+            
+            try {
+                const response = await fetch(`/session/${sessionId}/summary`, {
+                    method: 'POST'
+                });
+                
+                if (response.ok) {
+                    const data = await response.json();
+                    currentSummary = data.summary;
+                    renderSummary(currentSummary);
+                    saveToStorage();
+                    console.log('Medical summary generated successfully');
+                } else {
+                    const error = await response.json();
+                    throw new Error(error.detail || 'Erro ao gerar resumo');
+                }
+            } catch (e) {
+                console.error('Error generating summary:', e);
+                summaryBox.innerHTML = `<div class="summary-error">Erro ao gerar resumo: ${e.message}</div>`;
+            }
+        }
+
+        function renderSummary(markdown) {
+            let html = markdown
+                .replace(/^## (.+)$/gm, '<h2>$1</h2>')
+                .replace(/^- (.+)$/gm, '<li>$1</li>')
+                .replace(/\n\n/g, '</p><p>')
+                .replace(/\n/g, '<br>');
+            
+            html = html.replace(/(<li>.*<\/li>)+/g, (match) => `<ul>${match}</ul>`);
+            
+            html = `<p>${html}</p>`;
+            
+            html = html.replace(/<p><\/p>/g, '');
+            html = html.replace(/<p><h2>/g, '<h2>');
+            html = html.replace(/<\/h2><\/p>/g, '</h2>');
+            html = html.replace(/<p><ul>/g, '<ul>');
+            html = html.replace(/<\/ul><\/p>/g, '</ul>');
+            
+            summaryBox.innerHTML = html;
         }
 
         async function requestWakeLock() {
@@ -803,11 +970,14 @@
                 transcriptBox.textContent = '';
                 segmentsList.innerHTML = '';
                 segmentsContainer.classList.remove('visible');
+                summaryBox.innerHTML = '';
+                summaryContainer.classList.remove('visible');
                 chunkCounter.textContent = '';
                 chunkIndex = 0;
                 pendingChunks = [];
                 processingQueue = false;
                 currentTranscript = { plain_text: '', segments: [] };
+                currentSummary = '';
 
                 await requestWakeLock();
 
@@ -865,14 +1035,19 @@
             
             await waitForQueueCompletion();
 
+            updateUI('processing', 'Obtendo transcrição final...');
             await fetchTranscript();
             
             saveToStorage();
             
-            updateUI('idle', 'Gravação encerrada. Transcrição salva automaticamente.');
+            segmentsContainer.classList.add('visible');
+            
+            updateUI('processing', 'Gerando resumo médico...');
+            await generateSummary();
+            
+            updateUI('idle', 'Gravação encerrada. Transcrição e resumo salvos automaticamente.');
             progressInfo.style.display = 'none';
             recoveryCount.style.display = 'none';
-            segmentsContainer.classList.add('visible');
             showExportButtons();
         }
 
