@@ -109,8 +109,26 @@ await consulta.stop();   // Stop and get summary
 
 ### REST Endpoints
 - `POST /external/session` - Create session
-- `POST /external/session/{id}/chunk` - Upload audio chunk
+- `POST /external/session/{id}/chunk` - Upload audio chunk (multipart/form-data)
+- `POST /external/session/{id}/chunk/json` - Upload audio chunk (JSON/base64) - **Recommended**
 - `POST /external/session/{id}/finalize` - Get medical summary
+
+### JSON Chunk Upload (Recommended)
+```javascript
+await fetch(`/external/session/${sessionId}/chunk/json`, {
+    method: 'POST',
+    headers: {
+        'Authorization': 'Bearer API_KEY',
+        'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+        audio_base64: 'base64-encoded-audio',
+        chunk_index: 0,
+        start_global_seconds: 0.0,
+        filename: 'audio.webm'
+    })
+});
+```
 
 ### Partner Configuration
 Set `PARTNER_API_KEYS` env var: `partner_name:api_key,partner2:key2`

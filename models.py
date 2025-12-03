@@ -90,3 +90,11 @@ class ExternalFinalizeResponse(BaseModel):
     status: str = Field(default="completed", description="Session status")
     summary: str = Field(..., description="Structured medical summary in markdown format")
     duration_seconds: float = Field(..., description="Total recording duration in seconds")
+
+
+class ExternalChunkJsonRequest(BaseModel):
+    """Request body for JSON-based chunk upload (alternative to multipart)."""
+    audio_base64: str = Field(..., description="Base64 encoded audio data")
+    chunk_index: int = Field(..., description="Sequential chunk index (0, 1, 2, ...)")
+    start_global_seconds: float = Field(..., description="Start time in the global timeline (seconds)")
+    filename: Optional[str] = Field(default="audio.webm", description="Original filename with extension")

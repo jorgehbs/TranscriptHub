@@ -24,6 +24,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, Response
 from openai import OpenAI
 
+import base64
+
 from models import (
     Segment,
     SessionState,
@@ -35,6 +37,7 @@ from models import (
     ExternalSessionResponse,
     ExternalChunkResponse,
     ExternalFinalizeResponse,
+    ExternalChunkJsonRequest,
     PartnerInfo,
 )
 
@@ -862,6 +865,103 @@ async def external_process_chunk(
     return ExternalChunkResponse(
         session_id=session_id,
         chunk_index=chunk_index,
+        status="processed",
+        segments_count=len(session.segments)
+    )
+
+
+@app.post(
+    "/external/session/{session_id}/chunk/json",
+    response_model=ExternalChunkResponse,
+    summary="[External API] Upload audio chunk (JSON/Base64)",
+    description="Upload and process an audio chunk using JSON with base64-encoded audio. Alternative to multipart/form-data.",
+    tags=["External API"]
+)
+async def external_process_chunk_json(
+    session_id: str,
+    request: ExternalChunkJsonRequest,
+    partner: PartnerInfo = Depends(validate_api_key)
+):
+    """
+    Process an audio chunk using JSON with base64-encoded audio.
+    
+    This is an alternative to the multipart/form-data endpoint that may be easier
+    to integrate in some environments.
+    
+    Request body:
+    - audio_base64: Base64 encoded audio data
+    - chunk_index: Sequential chunk index (0, 1, 2, ...)
+    - start_global_seconds: Start time in the global timeline
+    - filename: Optional filename with extension (default: audio.webm)
+    """
+    if session_id not in SESSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Session '{session_id}' not found"
+        )
+    
+    if EXTERNAL_SESSION_PARTNER.get(session_id) != partner.api_key_hash:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Session does not belong to this partner"
+        )
+    
+    session = SESSIONS[session_id]
+    
+    try:
+        audio_data = base64.b64decode(request.audio_base64, validate=True)
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid base64 audio data: {str(e)}"
+        )
+    
+    if not audio_data:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Base64 decoded to empty audio data"
+        )
+    
+    file_size = len(audio_data)
+    
+    if file_size > MAX_FILE_SIZE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"File size exceeds maximum allowed ({MAX_FILE_SIZE_MB} MB)"
+        )
+    
+    if file_size == 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Empty audio data received"
+        )
+    
+    suffix = os.path.splitext(request.filename or ".webm")[1]
+    
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp_file:
+        tmp_file.write(audio_data)
+        tmp_path = tmp_file.name
+    
+    try:
+        raw_segments = transcribe_audio_chunk(tmp_path, language="pt")
+        
+        segments_added = add_segments_to_session(
+            session=session,
+            raw_segments=raw_segments,
+            start_global_seconds=request.start_global_seconds
+        )
+        
+        session.last_chunk_index = max(session.last_chunk_index, request.chunk_index)
+        
+        logger.info(f"External chunk (JSON) {request.chunk_index} processed for session {session_id}: {segments_added} segments added")
+        
+    finally:
+        if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+    
+    return ExternalChunkResponse(
+        session_id=session_id,
+        chunk_index=request.chunk_index,
         status="processed",
         segments_count=len(session.segments)
     )

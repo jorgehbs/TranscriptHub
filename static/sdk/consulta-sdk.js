@@ -307,6 +307,18 @@
             }
         }
 
+        async _blobToBase64(blob) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onloadend = () => {
+                    const base64 = reader.result.split(',')[1];
+                    resolve(base64);
+                };
+                reader.onerror = reject;
+                reader.readAsDataURL(blob);
+            });
+        }
+
         async _processQueue() {
             if (this.processingQueue || this.pendingChunks.length === 0) return;
 
@@ -316,14 +328,19 @@
                 const chunk = this.pendingChunks[0];
 
                 try {
-                    const formData = new FormData();
-                    formData.append('file', chunk.blob, `chunk_${chunk.index}.webm`);
-                    formData.append('chunk_index', chunk.index.toString());
-                    formData.append('start_global_seconds', chunk.startGlobalSeconds.toString());
-
-                    const result = await this._apiRequest(`/external/session/${this.sessionId}/chunk`, {
+                    const audioBase64 = await this._blobToBase64(chunk.blob);
+                    
+                    const result = await this._apiRequest(`/external/session/${this.sessionId}/chunk/json`, {
                         method: 'POST',
-                        body: formData
+                        headers: {
+                            'Content-Type': 'application/json'
+                        },
+                        body: JSON.stringify({
+                            audio_base64: audioBase64,
+                            chunk_index: chunk.index,
+                            start_global_seconds: chunk.startGlobalSeconds,
+                            filename: `chunk_${chunk.index}.webm`
+                        })
                     });
 
                     this.pendingChunks.shift();

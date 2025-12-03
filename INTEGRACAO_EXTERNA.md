@@ -109,7 +109,8 @@ Se preferir implementar sua própria lógica de gravação, use a API diretament
 | Método | Endpoint | Descrição |
 |--------|----------|-----------|
 | POST | `/external/session` | Criar nova sessão |
-| POST | `/external/session/{id}/chunk` | Enviar chunk de áudio |
+| POST | `/external/session/{id}/chunk` | Enviar chunk de áudio (multipart) |
+| POST | `/external/session/{id}/chunk/json` | Enviar chunk de áudio (JSON/base64) - **Recomendado** |
 | POST | `/external/session/{id}/finalize` | Finalizar e obter resumo |
 
 ### Autenticação
@@ -141,9 +142,9 @@ const { session_id } = await response.json();
 }
 ```
 
-### 2. Enviar Chunks de Áudio
+### 2. Enviar Chunks de Áudio (JSON/Base64 - Recomendado)
 
-Capture áudio com MediaRecorder e envie a cada ~30 segundos:
+Capture áudio com MediaRecorder e envie a cada ~30 segundos usando JSON com base64:
 
 ```javascript
 // Configurar MediaRecorder
@@ -154,24 +155,35 @@ let chunks = [];
 let chunkIndex = 0;
 let startTime = Date.now();
 
+// Converter blob para base64
+async function blobToBase64(blob) {
+    return new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(reader.result.split(',')[1]);
+        reader.readAsDataURL(blob);
+    });
+}
+
 recorder.ondataavailable = (e) => {
     if (e.data.size > 0) chunks.push(e.data);
 };
 
 recorder.onstop = async () => {
     const blob = new Blob(chunks, { type: 'audio/webm' });
+    const audioBase64 = await blobToBase64(blob);
     
-    const formData = new FormData();
-    formData.append('file', blob, `chunk_${chunkIndex}.webm`);
-    formData.append('chunk_index', chunkIndex.toString());
-    formData.append('start_global_seconds', ((Date.now() - startTime) / 1000).toString());
-    
-    await fetch(`https://SEU_DOMINIO/external/session/${session_id}/chunk`, {
+    await fetch(`https://SEU_DOMINIO/external/session/${session_id}/chunk/json`, {
         method: 'POST',
         headers: {
-            'Authorization': 'Bearer SUA_API_KEY'
+            'Authorization': 'Bearer SUA_API_KEY',
+            'Content-Type': 'application/json'
         },
-        body: formData
+        body: JSON.stringify({
+            audio_base64: audioBase64,
+            chunk_index: chunkIndex,
+            start_global_seconds: (Date.now() - startTime) / 1000,
+            filename: `chunk_${chunkIndex}.webm`
+        })
     });
     
     chunks = [];
@@ -188,6 +200,16 @@ setInterval(() => {
 }, 30000);
 ```
 
+**Request Body:**
+```json
+{
+    "audio_base64": "SGVsbG8gV29ybGQ=...",
+    "chunk_index": 0,
+    "start_global_seconds": 0.0,
+    "filename": "chunk_0.webm"
+}
+```
+
 **Resposta:**
 ```json
 {
@@ -197,6 +219,8 @@ setInterval(() => {
     "segments_count": 5
 }
 ```
+
+> **Nota**: O endpoint JSON (`/chunk/json`) é mais fácil de integrar que o multipart (`/chunk`) pois não requer FormData. O SDK usa o endpoint JSON automaticamente.
 
 ### 3. Finalizar e Obter Resumo
 
