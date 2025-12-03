@@ -9,8 +9,10 @@ It handles overlapping chunks and deduplicates segments automatically.
 import os
 import uuid
 import tempfile
+import subprocess
+import logging
 from datetime import datetime
-from typing import Dict
+from typing import Dict, Optional
 
 from fastapi import FastAPI, File, Form, UploadFile, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -27,9 +29,14 @@ from models import (
     DeleteSessionResponse,
 )
 
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY")
 
 client = None
+
+MAX_RETRIES = 3
 
 
 def get_openai_client() -> OpenAI:
@@ -67,26 +74,104 @@ app.add_middleware(
 )
 
 
-def transcribe_audio_chunk(audio_file_path: str, language: str = "pt") -> list:
+def convert_to_mp3(input_path: str) -> Optional[str]:
+    """
+    Convert audio file to MP3 format using ffmpeg.
+    
+    Args:
+        input_path: Path to the input audio file
+    
+    Returns:
+        Path to the converted MP3 file, or None if conversion fails
+    """
+    output_path = input_path.rsplit('.', 1)[0] + '_converted.mp3'
+    
+    try:
+        result = subprocess.run(
+            [
+                'ffmpeg', '-y', '-i', input_path,
+                '-vn',
+                '-acodec', 'libmp3lame',
+                '-ar', '16000',
+                '-ac', '1',
+                '-b:a', '64k',
+                output_path
+            ],
+            capture_output=True,
+            timeout=30
+        )
+        
+        if result.returncode == 0 and os.path.exists(output_path):
+            file_size = os.path.getsize(output_path)
+            if file_size > 0:
+                logger.info(f"Audio converted successfully: {file_size} bytes")
+                return output_path
+            else:
+                logger.warning("Converted file is empty")
+                return None
+        else:
+            logger.warning(f"FFmpeg conversion failed: {result.stderr.decode()}")
+            return None
+    except subprocess.TimeoutExpired:
+        logger.warning("FFmpeg conversion timed out")
+        return None
+    except Exception as e:
+        logger.warning(f"Audio conversion error: {e}")
+        return None
+
+
+def transcribe_audio_chunk(audio_file_path: str, language: str = "pt", retry_count: int = 0) -> list:
     """
     Send an audio file to OpenAI's transcription API with timestamps.
+    Includes retry logic with audio conversion on failure.
     
     Args:
         audio_file_path: Path to the audio file
         language: Language code for transcription (default: Portuguese)
+        retry_count: Current retry attempt
     
     Returns:
         List of segment dictionaries with speaker, start, end, and text
     """
     openai_client = get_openai_client()
-    with open(audio_file_path, "rb") as f:
-        transcript = openai_client.audio.transcriptions.create(
-            model="whisper-1",
-            file=f,
-            response_format="verbose_json",
-            language=language,
-            timestamp_granularities=["segment"]
-        )
+    converted_path = None
+    
+    try:
+        with open(audio_file_path, "rb") as f:
+            transcript = openai_client.audio.transcriptions.create(
+                model="whisper-1",
+                file=f,
+                response_format="verbose_json",
+                language=language,
+                timestamp_granularities=["segment"]
+            )
+    except Exception as e:
+        error_msg = str(e)
+        logger.warning(f"Transcription attempt {retry_count + 1} failed: {error_msg}")
+        
+        if retry_count < MAX_RETRIES:
+            converted_path = convert_to_mp3(audio_file_path)
+            if converted_path:
+                try:
+                    with open(converted_path, "rb") as f:
+                        transcript = openai_client.audio.transcriptions.create(
+                            model="whisper-1",
+                            file=f,
+                            response_format="verbose_json",
+                            language=language,
+                            timestamp_granularities=["segment"]
+                        )
+                    logger.info("Transcription succeeded with converted audio")
+                except Exception as e2:
+                    logger.error(f"Transcription failed even with converted audio: {e2}")
+                    raise e2
+                finally:
+                    if converted_path and os.path.exists(converted_path):
+                        os.unlink(converted_path)
+            else:
+                raise e
+        else:
+            raise e
     
     segments = []
     if hasattr(transcript, 'segments') and transcript.segments:

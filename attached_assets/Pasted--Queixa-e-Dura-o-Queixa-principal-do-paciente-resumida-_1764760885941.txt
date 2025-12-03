@@ -1,0 +1,69 @@
+## Queixa e Duração:
+Queixa principal do paciente resumida em no máximo 3 palavras e duração dos sintomas (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente)
+Formato: texto corrido
+
+## História da Doença Atual:
+História detalhada da doença atual, incluindo sintomas, fatores de melhora e piora, medicações utilizadas para os sintomas, entre outros. Incluir queixas, sintomas e informações sobre o estado emocional/psicológico, caso estejam presentes (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Formato: texto corrido
+
+## Medicações em uso:
+Medicações em uso, com nome, dosagem e posologias (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Utilize nomes de medicamentos reais e válidos em português.
+Formato: lista
+
+## História pregressa:
+Histórico pessoal de doenças e comorbidades, inclusive com base nas medicações em uso. 
+Considerar diagnósticos e cirurgias passadas (histórico). 
+Considerar diagnósticos ativos.
+Incluir alergias, se presente.
+(incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Formato: texto corrido
+
+## História Vacinal:
+Histórico de vacinas recebidas pelo paciente e/ou informações sobre vacinas faltantes (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Formato: texto corrido
+
+## História Familiar:
+Histórico de doenças em familiares (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Formato: texto corrido
+
+## História Social e Hábitos de Vida:
+Informações sobre estado conjugal, profissão, tipo de moradia, com quem reside, se tem acesso a infraestruturas de higiene, tipo de transporte que utiliza, questões financeiras (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente)
+Informações sobre hábitos de vida do paciente: atividade física, alimentação, sono, uso de tabaco, álcool e outras drogas, hábitos urinários e de evacuações, entre outros (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente)
+Formato: texto corrido
+
+## Exame físico:
+Descrever aqui os achados do exame físico, incluindo aparência, aspecto, estado geral, estado mental, alterações de pele e anexos, exames direcionados por sistema. Incluir dados antropométricos e sinais vitais. (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Formato: texto corrido
+
+## Resultado de Exames:
+Inserir aqui todos os resultados de exames complementares, com data, nome do exame e valores. (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Formato: lista
+
+## Hipóteses Diagnósticas:
+Diagnósticos confirmados e hipóteses diagnósticas, usando código CID-10, inclusive com base nas medicações em uso. Forma da resposta: código CID-10: descrição do código
+Formato: lista
+
+## Medicações Prescritas:
+Medicações que foram prescritas, com nome, dosagem e posologia. (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Formato: lista
+
+## Orientações:
+Orientações dadas ao paciente. (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Formato: lista 
+
+## Exames Complementares:
+Exames complementares que foram solicitados para o paciente realizar. (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Formato: lista
+
+## Atestado:
+Descrever aqui o atestado médico com número de dias de afastamento que foi prescrito ao paciente (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Formato: texto corrido
+
+## Encaminhamento:
+Descrever aqui caso o paciente tenha sido de fato encaminhado a outro profissional, sinalizar aqui (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Formato: texto corrido
+
+## Resumo:
+Profissão ou onde mora, queixa (em no máximo 3 palavras), hipóteses diagnósticas, exames (resumidos ao extremo), conduta resumida (exames solicitados, orientações e prescrição)
+Formato: texto corrido
