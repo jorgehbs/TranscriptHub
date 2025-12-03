@@ -144,7 +144,7 @@ def transcribe_audio_chunk(audio_file_path: str, language: str = "pt", retry_cou
             response = openai_client.audio.transcriptions.create(
                 model="gpt-4o-transcribe-diarize",
                 file=f,
-                response_format="json",
+                response_format="diarized_json",
                 language=language
             )
             transcript = response
@@ -160,7 +160,7 @@ def transcribe_audio_chunk(audio_file_path: str, language: str = "pt", retry_cou
                         response = openai_client.audio.transcriptions.create(
                             model="gpt-4o-transcribe-diarize",
                             file=f,
-                            response_format="json",
+                            response_format="diarized_json",
                             language=language
                         )
                         transcript = response
