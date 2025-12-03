@@ -69,7 +69,7 @@ app.add_middleware(
 
 def transcribe_audio_chunk(audio_file_path: str, language: str = "pt") -> list:
     """
-    Send an audio file to OpenAI's transcription API with diarization.
+    Send an audio file to OpenAI's transcription API with timestamps.
     
     Args:
         audio_file_path: Path to the audio file
@@ -81,7 +81,7 @@ def transcribe_audio_chunk(audio_file_path: str, language: str = "pt") -> list:
     openai_client = get_openai_client()
     with open(audio_file_path, "rb") as f:
         transcript = openai_client.audio.transcriptions.create(
-            model="gpt-4o-transcribe",
+            model="whisper-1",
             file=f,
             response_format="verbose_json",
             language=language,
