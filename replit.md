@@ -33,9 +33,10 @@ Inclui um frontend web robusto para gravação e visualização em tempo real co
 - **Indicadores visuais** de status, erro e recuperação
 - **Picture-in-Picture (Mini Janela)** - janela flutuante que aparece ao sair da aba durante gravação
   - Mostra timer e botão para encerrar
-  - Abre automaticamente ao mudar de aba/minimizar
+  - Abre automaticamente ao mudar de aba/minimizar (via Media Session API)
   - Pode ser aberta manualmente pelo botão "Mini Janela"
   - Suportado no Chrome 116+ e Edge 116+
+  - Usa Media Session API para abertura automática sem interação do usuário
 
 ## API Endpoints
 

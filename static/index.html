@@ -882,10 +882,6 @@
                 await requestWakeLock();
                 checkRecorderHealth();
             }
-            
-            if (document.visibilityState === 'hidden' && isRecording && pipSupported && !pipWindow) {
-                openPictureInPicture();
-            }
         });
 
         function initPictureInPicture() {
@@ -897,6 +893,43 @@
             } else {
                 pipNotSupported.style.display = 'block';
                 console.log('Document Picture-in-Picture is not supported');
+            }
+        }
+
+        function setupMediaSessionPiP() {
+            if (!('mediaSession' in navigator) || !pipSupported) {
+                console.log('Media Session or PiP not supported');
+                return;
+            }
+
+            try {
+                navigator.mediaSession.setActionHandler('enterpictureinpicture', async () => {
+                    console.log('Media Session: enterpictureinpicture triggered');
+                    if (isRecording && !pipWindow) {
+                        await openPictureInPicture();
+                    }
+                });
+
+                navigator.mediaSession.setActionHandler('leavepictureinpicture', () => {
+                    console.log('Media Session: leavepictureinpicture triggered');
+                    closePictureInPicture();
+                });
+
+                console.log('Media Session PiP handlers registered');
+            } catch (error) {
+                console.log('Failed to set Media Session handlers:', error);
+            }
+        }
+
+        function clearMediaSessionPiP() {
+            if (!('mediaSession' in navigator)) return;
+
+            try {
+                navigator.mediaSession.setActionHandler('enterpictureinpicture', null);
+                navigator.mediaSession.setActionHandler('leavepictureinpicture', null);
+                console.log('Media Session PiP handlers cleared');
+            } catch (error) {
+                console.log('Failed to clear Media Session handlers:', error);
             }
         }
 
@@ -1287,6 +1320,7 @@
                 
                 if (pipSupported) {
                     pipBtn.disabled = false;
+                    setupMediaSessionPiP();
                 }
 
             } catch (error) {
@@ -1304,6 +1338,7 @@
             clearInterval(timerInterval);
             
             closePictureInPicture();
+            clearMediaSessionPiP();
             
             if (pipSupported) {
                 pipBtn.disabled = true;
