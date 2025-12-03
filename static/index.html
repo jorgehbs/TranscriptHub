@@ -425,6 +425,91 @@
             border-radius: 8px;
             text-align: center;
         }
+
+        .pip-controls {
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            gap: 15px;
+            padding: 20px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            border-radius: 12px;
+            min-width: 280px;
+        }
+
+        .pip-controls.active {
+            display: flex;
+        }
+
+        .pip-timer {
+            font-size: 2rem;
+            font-weight: bold;
+            color: white;
+            text-shadow: 0 2px 4px rgba(0,0,0,0.3);
+        }
+
+        .pip-status {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            color: white;
+            font-size: 0.9rem;
+        }
+
+        .pip-recording-dot {
+            width: 12px;
+            height: 12px;
+            background: #f44336;
+            border-radius: 50%;
+            animation: blink 1s infinite;
+        }
+
+        .pip-btn {
+            padding: 12px 30px;
+            font-size: 1rem;
+            font-weight: 600;
+            border: none;
+            border-radius: 25px;
+            cursor: pointer;
+            background: rgba(255,255,255,0.95);
+            color: #c62828;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+
+        .pip-btn:hover {
+            transform: scale(1.05);
+            box-shadow: 0 4px 15px rgba(0,0,0,0.3);
+        }
+
+        .pip-info {
+            font-size: 0.75rem;
+            color: rgba(255,255,255,0.8);
+            text-align: center;
+        }
+
+        .btn-pip {
+            background: linear-gradient(135deg, #5c6bc0 0%, #7e57c2 100%);
+            color: white;
+            padding: 10px 20px;
+            font-size: 0.9rem;
+        }
+
+        .btn-pip:hover:not(:disabled) {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 20px rgba(126, 87, 194, 0.4);
+        }
+
+        .btn-pip.active {
+            background: linear-gradient(135deg, #43a047 0%, #66bb6a 100%);
+        }
+
+        .pip-not-supported {
+            display: none;
+            color: #888;
+            font-size: 0.8rem;
+            text-align: center;
+            margin-top: 10px;
+        }
     </style>
 </head>
 <body>
@@ -448,6 +533,26 @@
                     </svg>
                     Encerrar
                 </button>
+                <button id="pipBtn" class="btn btn-pip" style="display: none;" disabled>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M19 7h-8v6h8V7zm2-4H3c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H3V5h18v14z"/>
+                    </svg>
+                    Mini Janela
+                </button>
+            </div>
+            
+            <div id="pipContainer" class="pip-controls">
+                <div class="pip-status">
+                    <div class="pip-recording-dot"></div>
+                    <span>Gravando...</span>
+                </div>
+                <div id="pipTimer" class="pip-timer">00:00</div>
+                <button id="pipStopBtn" class="pip-btn">Encerrar Gravação</button>
+                <div class="pip-info">Clique para voltar à aba principal</div>
+            </div>
+            
+            <div id="pipNotSupported" class="pip-not-supported">
+                Mini janela não suportada neste navegador
             </div>
 
             <div id="status" class="status idle">
@@ -527,9 +632,16 @@
         let lastSaveTime = 0;
         let healthCheckInterval = null;
         let needsRecovery = false;
+        let pipWindow = null;
+        let pipSupported = false;
 
         const startBtn = document.getElementById('startBtn');
         const stopBtn = document.getElementById('stopBtn');
+        const pipBtn = document.getElementById('pipBtn');
+        const pipContainer = document.getElementById('pipContainer');
+        const pipTimer = document.getElementById('pipTimer');
+        const pipStopBtn = document.getElementById('pipStopBtn');
+        const pipNotSupported = document.getElementById('pipNotSupported');
         const status = document.getElementById('status');
         const transcriptBox = document.getElementById('transcriptBox');
         const chunkCounter = document.getElementById('chunkCounter');
@@ -548,10 +660,18 @@
 
         startBtn.addEventListener('click', startRecording);
         stopBtn.addEventListener('click', stopRecording);
+        pipBtn.addEventListener('click', togglePictureInPicture);
+        pipStopBtn.addEventListener('click', () => {
+            closePictureInPicture();
+            stopRecording();
+        });
         exportBtn.addEventListener('click', exportTranscript);
         clearBtn.addEventListener('click', clearHistory);
 
-        window.addEventListener('load', restoreFromStorage);
+        window.addEventListener('load', () => {
+            restoreFromStorage();
+            initPictureInPicture();
+        });
 
         function saveToStorage() {
             try {
@@ -762,7 +882,177 @@
                 await requestWakeLock();
                 checkRecorderHealth();
             }
+            
+            if (document.visibilityState === 'hidden' && isRecording && pipSupported && !pipWindow) {
+                openPictureInPicture();
+            }
         });
+
+        function initPictureInPicture() {
+            pipSupported = 'documentPictureInPicture' in window;
+            
+            if (pipSupported) {
+                pipBtn.style.display = 'flex';
+                console.log('Document Picture-in-Picture is supported');
+            } else {
+                pipNotSupported.style.display = 'block';
+                console.log('Document Picture-in-Picture is not supported');
+            }
+        }
+
+        async function openPictureInPicture() {
+            if (!pipSupported || pipWindow) return;
+            
+            try {
+                pipWindow = await window.documentPictureInPicture.requestWindow({
+                    width: 320,
+                    height: 200
+                });
+                
+                const pipDoc = pipWindow.document;
+                
+                const style = pipDoc.createElement('style');
+                style.textContent = `
+                    * { box-sizing: border-box; margin: 0; padding: 0; }
+                    body {
+                        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+                        min-height: 100vh;
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                        padding: 15px;
+                    }
+                    .pip-content {
+                        display: flex;
+                        flex-direction: column;
+                        align-items: center;
+                        gap: 12px;
+                        width: 100%;
+                    }
+                    .pip-status {
+                        display: flex;
+                        align-items: center;
+                        gap: 8px;
+                        color: white;
+                        font-size: 0.85rem;
+                    }
+                    .pip-recording-dot {
+                        width: 10px;
+                        height: 10px;
+                        background: #f44336;
+                        border-radius: 50%;
+                        animation: blink 1s infinite;
+                    }
+                    @keyframes blink {
+                        0%, 100% { opacity: 1; }
+                        50% { opacity: 0.3; }
+                    }
+                    .pip-timer {
+                        font-size: 2.2rem;
+                        font-weight: bold;
+                        color: white;
+                        text-shadow: 0 2px 4px rgba(0,0,0,0.3);
+                    }
+                    .pip-btn {
+                        padding: 10px 24px;
+                        font-size: 0.9rem;
+                        font-weight: 600;
+                        border: none;
+                        border-radius: 20px;
+                        cursor: pointer;
+                        background: rgba(255,255,255,0.95);
+                        color: #c62828;
+                        transition: transform 0.2s, box-shadow 0.2s;
+                    }
+                    .pip-btn:hover {
+                        transform: scale(1.05);
+                        box-shadow: 0 4px 15px rgba(0,0,0,0.3);
+                    }
+                    .pip-info {
+                        font-size: 0.7rem;
+                        color: rgba(255,255,255,0.7);
+                        text-align: center;
+                    }
+                `;
+                pipDoc.head.appendChild(style);
+                
+                const content = pipDoc.createElement('div');
+                content.className = 'pip-content';
+                content.innerHTML = `
+                    <div class="pip-status">
+                        <div class="pip-recording-dot"></div>
+                        <span>Gravando...</span>
+                    </div>
+                    <div id="pipTimerDisplay" class="pip-timer">${timerValue.textContent}</div>
+                    <button id="pipStopButton" class="pip-btn">Encerrar</button>
+                    <div class="pip-info">Clique para voltar à aba</div>
+                `;
+                pipDoc.body.appendChild(content);
+                
+                const pipTimerDisplay = pipDoc.getElementById('pipTimerDisplay');
+                const pipStopButton = pipDoc.getElementById('pipStopButton');
+                
+                const pipTimerInterval = setInterval(() => {
+                    if (pipTimerDisplay && isRecording) {
+                        pipTimerDisplay.textContent = timerValue.textContent;
+                    }
+                }, 500);
+                
+                pipStopButton.addEventListener('click', () => {
+                    closePictureInPicture();
+                    stopRecording();
+                });
+                
+                pipWindow.addEventListener('pagehide', () => {
+                    clearInterval(pipTimerInterval);
+                    pipWindow = null;
+                    pipBtn.classList.remove('active');
+                    pipBtn.innerHTML = `
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                            <path d="M19 7h-8v6h8V7zm2-4H3c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H3V5h18v14z"/>
+                        </svg>
+                        Mini Janela
+                    `;
+                    console.log('PiP window closed');
+                });
+                
+                pipBtn.classList.add('active');
+                pipBtn.innerHTML = `
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M19 7h-8v6h8V7zm2-4H3c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H3V5h18v14z"/>
+                    </svg>
+                    Fechar Mini
+                `;
+                
+                console.log('PiP window opened');
+                
+            } catch (error) {
+                console.error('Failed to open PiP:', error);
+            }
+        }
+
+        function closePictureInPicture() {
+            if (pipWindow) {
+                pipWindow.close();
+                pipWindow = null;
+            }
+            pipBtn.classList.remove('active');
+            pipBtn.innerHTML = `
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M19 7h-8v6h8V7zm2-4H3c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H3V5h18v14z"/>
+                </svg>
+                Mini Janela
+            `;
+        }
+
+        function togglePictureInPicture() {
+            if (pipWindow) {
+                closePictureInPicture();
+            } else {
+                openPictureInPicture();
+            }
+        }
 
         function showError(message) {
             errorBanner.textContent = message;
@@ -994,6 +1284,10 @@
                     clearInterval(healthCheckInterval);
                 }
                 healthCheckInterval = setInterval(checkRecorderHealth, 5000);
+                
+                if (pipSupported) {
+                    pipBtn.disabled = false;
+                }
 
             } catch (error) {
                 console.error('Erro ao iniciar gravação:', error);
@@ -1008,6 +1302,12 @@
             isRecording = false;
             needsRecovery = false;
             clearInterval(timerInterval);
+            
+            closePictureInPicture();
+            
+            if (pipSupported) {
+                pipBtn.disabled = true;
+            }
             
             if (healthCheckInterval) {
                 clearInterval(healthCheckInterval);

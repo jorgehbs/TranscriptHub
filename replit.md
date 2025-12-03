@@ -31,6 +31,11 @@ Inclui um frontend web robusto para gravação e visualização em tempo real co
 - **Restauração de dados** ao recarregar a página (dados das últimas 1h)
 - **Exportar transcrição** como arquivo Markdown
 - **Indicadores visuais** de status, erro e recuperação
+- **Picture-in-Picture (Mini Janela)** - janela flutuante que aparece ao sair da aba durante gravação
+  - Mostra timer e botão para encerrar
+  - Abre automaticamente ao mudar de aba/minimizar
+  - Pode ser aberta manualmente pelo botão "Mini Janela"
+  - Suportado no Chrome 116+ e Edge 116+
 
 ## API Endpoints
 
@@ -87,6 +92,8 @@ uvicorn main:app --host 0.0.0.0 --port 5000 --reload
 ```
 
 ## Recent Changes
+- 2025-12-03: **Picture-in-Picture** - Added floating mini window that appears when switching tabs during recording (Chrome/Edge 116+)
+- 2025-12-03: PiP shows timer and stop button, auto-opens on tab change, can be opened manually
 - 2025-12-03: **Medical Summary** - Added automatic medical summary generation using GPT-4 after transcription
 - 2025-12-03: Summary follows structured medical format (queixa, história, medicações, diagnósticos, etc.)
 - 2025-12-03: Summary is saved to localStorage and included in exported markdown
