@@ -122,7 +122,8 @@ def convert_to_mp3(input_path: str) -> Optional[str]:
 
 def transcribe_audio_chunk(audio_file_path: str, language: str = "pt", retry_count: int = 0) -> list:
     """
-    Send an audio file to OpenAI's transcription API with timestamps.
+    Send an audio file to OpenAI's transcription API with diarization.
+    Uses gpt-4o-transcribe-diarize model for speaker identification.
     Includes retry logic with audio conversion on failure.
     
     Args:
@@ -138,13 +139,14 @@ def transcribe_audio_chunk(audio_file_path: str, language: str = "pt", retry_cou
     
     try:
         with open(audio_file_path, "rb") as f:
-            transcript = openai_client.audio.transcriptions.create(
-                model="whisper-1",
+            response = openai_client.audio.transcriptions.create(
+                model="gpt-4o-transcribe-diarize",
                 file=f,
                 response_format="verbose_json",
                 language=language,
-                timestamp_granularities=["segment"]
+                extra_body={"chunking_strategy": "auto"}
             )
+            transcript = response
     except Exception as e:
         error_msg = str(e)
         logger.warning(f"Transcription attempt {retry_count + 1} failed: {error_msg}")
@@ -154,13 +156,14 @@ def transcribe_audio_chunk(audio_file_path: str, language: str = "pt", retry_cou
             if converted_path:
                 try:
                     with open(converted_path, "rb") as f:
-                        transcript = openai_client.audio.transcriptions.create(
-                            model="whisper-1",
+                        response = openai_client.audio.transcriptions.create(
+                            model="gpt-4o-transcribe-diarize",
                             file=f,
                             response_format="verbose_json",
                             language=language,
-                            timestamp_granularities=["segment"]
+                            extra_body={"chunking_strategy": "auto"}
                         )
+                        transcript = response
                     logger.info("Transcription succeeded with converted audio")
                 except Exception as e2:
                     logger.error(f"Transcription failed even with converted audio: {e2}")
@@ -174,14 +177,27 @@ def transcribe_audio_chunk(audio_file_path: str, language: str = "pt", retry_cou
             raise e
     
     segments = []
+    
+    logger.info(f"Transcript response: {transcript}")
+    
     if hasattr(transcript, 'segments') and transcript.segments:
         for seg in transcript.segments:
+            speaker = getattr(seg, 'speaker', None)
+            if speaker is None:
+                speaker = getattr(seg, 'speaker_label', None)
+            if speaker is None:
+                speaker = 'A'
+            
+            if isinstance(speaker, str) and speaker.startswith('Speaker '):
+                speaker = speaker.replace('Speaker ', '')
+            
             segments.append({
-                "speaker": getattr(seg, 'speaker', 'A'),
-                "start": seg.start,
-                "end": seg.end,
-                "text": seg.text.strip()
+                "speaker": speaker,
+                "start": getattr(seg, 'start', 0.0),
+                "end": getattr(seg, 'end', 0.0),
+                "text": getattr(seg, 'text', '').strip()
             })
+            logger.info(f"Segment: speaker={speaker}, start={getattr(seg, 'start', 0)}, text={getattr(seg, 'text', '')[:50]}...")
     elif hasattr(transcript, 'text') and transcript.text:
         segments.append({
             "speaker": "A",
@@ -189,6 +205,9 @@ def transcribe_audio_chunk(audio_file_path: str, language: str = "pt", retry_cou
             "end": 0.0,
             "text": transcript.text.strip()
         })
+        logger.info(f"No segments found, using full text: {transcript.text[:100]}...")
+    
+    logger.info(f"Total segments extracted: {len(segments)}")
     
     return segments
 

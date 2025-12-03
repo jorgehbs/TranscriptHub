@@ -77,12 +77,12 @@ uvicorn main:app --host 0.0.0.0 --port 5000 --reload
 ```
 
 ## Recent Changes
+- 2025-12-03: **Diarization** - Changed to gpt-4o-transcribe-diarize model for real speaker identification (Speaker A, B, etc.)
 - 2025-12-03: **Major fix** - Refactored MediaRecorder to stop/restart every 30s instead of using requestData(), fixing corrupted WebM chunks
 - 2025-12-03: Implemented queue-based chunk processing for reliable uploads during recording
 - 2025-12-03: Fixed timestamp capture using closures to ensure correct chunk alignment
 - 2025-12-03: Added audio conversion with ffmpeg for more reliable transcription (converts WebM to MP3 on failure)
 - 2025-12-03: Added retry logic for failed chunks in backend and frontend
 - 2025-12-03: Added Wake Lock API support to prevent browser from sleeping during recording
-- 2025-12-03: Changed transcription model from gpt-4o-transcribe to whisper-1 (gpt-4o-transcribe doesn't support verbose_json format needed for segment timestamps)
 - 2025-12-03: Added frontend web interface with real-time transcription
 - 2025-12-03: Initial implementation with all core endpoints
