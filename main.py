@@ -509,7 +509,7 @@ REGRAS IMPORTANTES:
 FORMATO DO DOCUMENTO:
 
 ## Queixa e Duração:
-Queixa principal do paciente resumida em no máximo 3 palavras e duração dos sintomas (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente)
+Queixa principal do paciente resumida em no máximo 3 palavras e duração dos sintomas. SEMPRE inclua esta seção - se não houver menção explícita, infira a queixa principal a partir do contexto da consulta (sintomas descritos, motivo aparente da visita, ou tema central da conversa). Se a duração não for mencionada, indique apenas a queixa.
 Formato: texto corrido
 
 ## História da Doença Atual:

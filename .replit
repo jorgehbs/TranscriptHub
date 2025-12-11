@@ -35,14 +35,6 @@ outputType = "webview"
 localPort = 5000
 externalPort = 80
 
-[[ports]]
-localPort = 43675
-externalPort = 3001
-
-[[ports]]
-localPort = 44481
-externalPort = 3000
-
 [deployment]
 deploymentTarget = "autoscale"
 run = ["python", "-m", "gunicorn", "main:app", "--bind", "0.0.0.0:5000", "--worker-class", "uvicorn.workers.UvicornWorker", "--timeout", "120"]
