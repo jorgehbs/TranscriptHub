@@ -1041,7 +1041,8 @@ async def external_finalize_session(
     )
 
 
-app.mount("/static", StaticFiles(directory="static"), name="static")
+# Montar só o SDK (não expor index.html)
+app.mount("/static/sdk", StaticFiles(directory="static/sdk"), name="static-sdk")
 
 
 if __name__ == "__main__":
