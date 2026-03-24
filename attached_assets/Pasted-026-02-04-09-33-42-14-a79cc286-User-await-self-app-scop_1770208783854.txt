@@ -1,0 +1,100 @@
+026-02-04 09:33:42.14
+a79cc286
+User
+await self.app(scope, receive, send)
+2026-02-04 09:33:42.14
+a79cc286
+User
+await self.app(scope, receive, send)
+2026-02-04 09:33:42.14
+a79cc286
+User
+File "/home/runner/workspace/main.py", line 249, in transcribe_audio_chunk
+2026-02-04 09:33:42.14
+a79cc286
+User
+await wrap_app_handling_exceptions(app, request)(scope, receive, send)
+2026-02-04 09:33:42.14
+a79cc286
+User
+File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/starlette/middleware/errors.py", line 186, in __call__
+2026-02-04 09:33:42.14
+a79cc286
+User
+File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/fastapi/routing.py", line 119, in app
+2026-02-04 09:33:42.14
+a79cc286
+User
+return await self.app(scope, receive, send)
+2026-02-04 09:33:42.14
+a79cc286
+User
+raise exc
+2026-02-04 09:33:42.14
+a79cc286
+User
+File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/uvicorn/protocols/http/httptools_impl.py", line 409, in run_asgi
+2026-02-04 09:33:42.14
+a79cc286
+User
+^^^^^^^^^^^^^^^^
+2026-02-04 09:33:42.14
+a79cc286
+User
+raw_segments = transcribe_audio_chunk(tmp_path, language="pt")
+2026-02-04 09:33:42.14
+a79cc286
+User
+Traceback (most recent call last):
+2026-02-04 09:33:42.14
+a79cc286
+User
+raise exc
+2026-02-04 09:33:42.14
+a79cc286
+User
+File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/starlette/middleware/exceptions.py", line 63, in __call__
+2026-02-04 09:33:42.14
+a79cc286
+User
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+2026-02-04 09:33:42.14
+a79cc286
+User
+await super().__call__(scope, receive, send)
+2026-02-04 09:33:42.14
+a79cc286
+User
+await self.middleware_stack(scope, receive, send)
+2026-02-04 09:33:42.14
+a79cc286
+User
+File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/fastapi/routing.py", line 385, in app
+2026-02-04 09:33:42.14
+a79cc286
+User
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+2026-02-04 09:33:42.14
+a79cc286
+User
+await app(scope, receive, sender)
+2026-02-04 09:33:42.14
+a79cc286
+User
+File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/fastapi/applications.py", line 1139, in __call__
+2026-02-04 09:33:42.14
+a79cc286
+User
+File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+2026-02-04 09:33:42.14
+a79cc286
+User
+File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/starlette/applications.py", line 107, in __call__
+2026-02-04 09:33:42.14
+a79cc286
+User
+File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/uvicorn/middleware/proxy_headers.py", line 60, in __call__
+2026-02-04 09:33:42.14
+a79cc286
+User
+File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app

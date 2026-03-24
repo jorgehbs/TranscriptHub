@@ -1,0 +1,108 @@
+ 20:40:00.67
+a79cc286
+User
+File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/uvicorn/middleware/proxy_headers.py", line 60, in __call__
+2026-02-03 20:40:00.67
+a79cc286
+User
+await route.handle(scope, receive, send)
+2026-02-03 20:40:00.67
+a79cc286
+User
+await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+2026-02-03 20:40:00.67
+a79cc286
+User
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+2026-02-03 20:40:00.67
+a79cc286
+User
+File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/starlette/middleware/errors.py", line 186, in __call__
+2026-02-03 20:40:00.67
+a79cc286
+User
+await self.app(scope, receive, send)
+2026-02-03 20:40:00.67
+a79cc286
+User
+await self.app(scope, receive, send)
+2026-02-03 20:40:00.67
+a79cc286
+User
+Traceback (most recent call last):
+2026-02-03 20:40:00.67
+a79cc286
+User
+raise self._make_status_error_from_response(err.response) from None
+2026-02-03 20:40:00.67
+a79cc286
+User
+File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/fastapi/routing.py", line 284, in run_endpoint_function
+2026-02-03 20:40:00.67
+a79cc286
+User
+File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/starlette/routing.py", line 736, in app
+2026-02-03 20:40:00.67
+a79cc286
+User
+await self.app(scope, receive, _send)
+2026-02-03 20:40:00.67
+a79cc286
+User
+File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/starlette/routing.py", line 290, in handle
+2026-02-03 20:40:00.67
+a79cc286
+User
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+2026-02-03 20:40:00.67
+a79cc286
+User
+await self.app(scope, receive, send)
+2026-02-03 20:40:00.67
+a79cc286
+User
+File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/uvicorn/protocols/http/httptools_impl.py", line 409, in run_asgi
+2026-02-03 20:40:00.67
+a79cc286
+User
+File "/home/runner/workspace/main.py", line 239, in transcribe_audio_chunk
+2026-02-03 20:40:00.67
+a79cc286
+User
+File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+2026-02-03 20:40:27.56
+a79cc286
+User
+INFO:openai._base_client:Retrying request to /audio/transcriptions in 0.452414 seconds
+2026-02-03 20:40:27.56
+a79cc286
+User
+INFO:httpx:HTTP Request: POST https://api.openai.com/v1/audio/transcriptions "HTTP/1.1 429 Too Many Requests"
+2026-02-03 20:40:28.16
+a79cc286
+User
+INFO:openai._base_client:Retrying request to /audio/transcriptions in 0.829247 seconds
+2026-02-03 20:40:28.16
+a79cc286
+User
+INFO:httpx:HTTP Request: POST https://api.openai.com/v1/audio/transcriptions "HTTP/1.1 429 Too Many Requests"
+2026-02-03 20:40:30.99
+a79cc286
+User
+File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/fastapi/routing.py", line 385, in app
+2026-02-03 20:40:30.99
+a79cc286
+User
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+2026-02-03 20:40:30.99
+a79cc286
+User
+await self.app(scope, receive, _send)
+2026-02-03 20:40:30.99
+a79cc286
+User
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+2026-02-03 20:40:30.99
+a79cc286
+User
+File "/home/runner/workspace/.pythonlibs/lib/python3.11/site-packages/starlette/routing.py", line 290, in handle
