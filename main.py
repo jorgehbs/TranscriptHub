@@ -21,7 +21,7 @@ from typing import Dict, Optional, List
 from fastapi import FastAPI, File, Form, UploadFile, HTTPException, status, Depends, Header, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, JSONResponse
 from openai import OpenAI
 
 import base64
@@ -718,13 +718,17 @@ async def delete_session(session_id: str):
 
 @app.get(
     "/",
-    summary="Frontend",
-    description="Serves the frontend application.",
+    summary="App Only",
+    description="Feed restrito ao app.",
     include_in_schema=False
 )
 async def root():
-    """Serve the frontend HTML page."""
-    return FileResponse("static/index.html")
+    """Redireciona para info da API — frontend removido."""
+    return JSONResponse(content={
+        "service": "DocLink TranscriptHub",
+        "message": "API de transcrição ativa. Acesse /api para documentação.",
+        "docs": "/docs"
+    })
 
 
 @app.get(
