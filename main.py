@@ -26,6 +26,8 @@ from openai import OpenAI
 
 import base64
 
+import pipeline_v2
+
 from models import (
     Segment,
     SessionState,
@@ -330,6 +332,86 @@ def is_duplicate_segment(existing_segments: list, new_segment: Segment) -> bool:
     return False
 
 
+def ingest_chunk(
+    session: SessionState,
+    content: bytes,
+    tmp_path: str,
+    filename: str,
+    chunk_index: int,
+    start_global_seconds: float,
+) -> int:
+    """
+    Processa um parcial de áudio, no pipeline V2 ou no original.
+
+    Compartilhado pelos três handlers de chunk (interno, externo multipart e
+    externo JSON), que antes repetiam este bloco.
+    """
+    if pipeline_v2.is_enabled():
+        # V2: acumula o parcial para a passada única do finalize e transcreve
+        # sem diarização apenas para alimentar o preview ao vivo. A atribuição
+        # de falante acontece no finalize, sobre o texto inteiro.
+        pipeline_v2.append_audio(session.session_id, content)
+
+        preview_text = pipeline_v2.transcribe(
+            get_openai_client(), content, filename=filename or "chunk.webm"
+        )
+        raw_segments = (
+            [{"speaker": "indefinido", "start": 0.0, "end": 0.0, "text": preview_text}]
+            if preview_text else []
+        )
+    else:
+        raw_segments = transcribe_audio_chunk(tmp_path, language="pt")
+
+    segments_added = add_segments_to_session(
+        session=session,
+        raw_segments=raw_segments,
+        start_global_seconds=start_global_seconds,
+    )
+
+    session.last_chunk_index = max(session.last_chunk_index, chunk_index)
+    return segments_added
+
+
+def run_v2_finalization(session: SessionState) -> str:
+    """
+    Passada final do pipeline V2 sobre a gravação inteira.
+
+    Transcreve o áudio acumulado numa chamada única, quebra em falas, e numa
+    segunda chamada atribui falante e gera o resumo. Substitui os segmentos de
+    preview da sessão pelo resultado definitivo e devolve o resumo.
+
+    Sem fronteira de chunk no meio de palavra e com a atribuição feita sobre o
+    texto completo, em vez de ~40 rotulagens independentes.
+    """
+    openai_client = get_openai_client()
+    audio = pipeline_v2.get_audio(session.session_id)
+
+    if not audio:
+        logger.warning("V2: sessão %s não tem áudio acumulado", session.session_id)
+        return ""
+
+    transcript = pipeline_v2.transcribe(openai_client, audio)
+    utterances = pipeline_v2.split_into_utterances(transcript)
+
+    if not utterances:
+        return ""
+
+    speakers, summary = pipeline_v2.attribute_and_summarize(
+        openai_client, utterances, MEDICAL_SUMMARY_PROMPT
+    )
+
+    # Substitui o preview pelos segmentos definitivos. Os tempos ficam zerados:
+    # o gpt-transcribe não devolve timestamps, e a timeline por fala não é usada
+    # a jusante — o que segue para o prontuário é o texto atribuído e o resumo.
+    session.segments = [
+        Segment(speaker_label=speakers[i], start=0.0, end=0.0, text=text)
+        for i, text in enumerate(utterances)
+    ]
+
+    pipeline_v2.discard_audio(session.session_id)
+    return summary
+
+
 def add_segments_to_session(
     session: SessionState,
     raw_segments: list,
@@ -443,20 +525,19 @@ async def process_chunk(
         tmp_path = tmp_file.name
     
     try:
-        raw_segments = transcribe_audio_chunk(tmp_path, language="pt")
-        
-        segments_added = add_segments_to_session(
+        segments_added = ingest_chunk(
             session=session,
-            raw_segments=raw_segments,
-            start_global_seconds=start_global_seconds
+            content=content,
+            tmp_path=tmp_path,
+            filename=file.filename or "chunk.webm",
+            chunk_index=chunk_index,
+            start_global_seconds=start_global_seconds,
         )
-        
-        session.last_chunk_index = max(session.last_chunk_index, chunk_index)
-        
+
     finally:
         if os.path.exists(tmp_path):
             os.unlink(tmp_path)
-    
+
     return ChunkProcessResponse(
         session_id=session_id,
         chunk_index=chunk_index,
@@ -666,17 +747,37 @@ async def generate_summary(session_id: str):
     
     session = SESSIONS[session_id]
     
+    if pipeline_v2.is_enabled():
+        # V2: transcreve o áudio inteiro numa passada e resolve falantes +
+        # resumo numa única chamada. Não depende dos segmentos de preview.
+        try:
+            summary = run_v2_finalization(session)
+        except Exception as e:
+            logger.error(f"Error generating summary (V2): {e}")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Error generating summary: {str(e)}"
+            )
+
+        if not summary:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No audio available for this session. Please record audio first."
+            )
+
+        return SummaryResponse(session_id=session_id, summary=summary)
+
     if not session.segments:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No transcription segments available. Please record audio first."
         )
-    
+
     dialogue = format_segments_as_dialogue(session.segments)
-    
+
     logger.info(f"Generating medical summary for session {session_id}")
     logger.info(f"Dialogue length: {len(dialogue)} characters")
-    
+
     try:
         summary = generate_medical_summary(dialogue)
         logger.info(f"Summary generated successfully: {len(summary)} characters")
@@ -712,7 +813,8 @@ async def delete_session(session_id: str):
         )
     
     del SESSIONS[session_id]
-    
+    pipeline_v2.discard_audio(session_id)
+
     return DeleteSessionResponse(session_id=session_id, message="session deleted")
 
 
@@ -849,22 +951,21 @@ async def external_process_chunk(
         tmp_path = tmp_file.name
     
     try:
-        raw_segments = transcribe_audio_chunk(tmp_path, language="pt")
-        
-        segments_added = add_segments_to_session(
+        segments_added = ingest_chunk(
             session=session,
-            raw_segments=raw_segments,
-            start_global_seconds=start_global_seconds
+            content=content,
+            tmp_path=tmp_path,
+            filename=file.filename or "chunk.webm",
+            chunk_index=chunk_index,
+            start_global_seconds=start_global_seconds,
         )
-        
-        session.last_chunk_index = max(session.last_chunk_index, chunk_index)
-        
+
         logger.info(f"External chunk {chunk_index} processed for session {session_id}: {segments_added} segments added")
-        
+
     finally:
         if os.path.exists(tmp_path):
             os.unlink(tmp_path)
-    
+
     return ExternalChunkResponse(
         session_id=session_id,
         chunk_index=chunk_index,
@@ -946,18 +1047,17 @@ async def external_process_chunk_json(
         tmp_path = tmp_file.name
     
     try:
-        raw_segments = transcribe_audio_chunk(tmp_path, language="pt")
-        
-        segments_added = add_segments_to_session(
+        segments_added = ingest_chunk(
             session=session,
-            raw_segments=raw_segments,
-            start_global_seconds=request.start_global_seconds
+            content=audio_data,
+            tmp_path=tmp_path,
+            filename=request.filename or "chunk.webm",
+            chunk_index=request.chunk_index,
+            start_global_seconds=request.start_global_seconds,
         )
-        
-        session.last_chunk_index = max(session.last_chunk_index, request.chunk_index)
-        
+
         logger.info(f"External chunk (JSON) {request.chunk_index} processed for session {session_id}: {segments_added} segments added")
-        
+
     finally:
         if os.path.exists(tmp_path):
             os.unlink(tmp_path)
@@ -1004,30 +1104,40 @@ async def external_finalize_session(
     
     session = SESSIONS[session_id]
     
-    if not session.segments:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No transcription segments available. Please record audio first."
-        )
-    
     sorted_segments = sorted(session.segments, key=lambda s: s.start)
     duration_seconds = sorted_segments[-1].end if sorted_segments else 0.0
-    
-    dialogue = format_segments_as_dialogue(session.segments)
-    
+
     logger.info(f"Generating medical summary for external session {session_id}")
-    
+
     try:
-        summary = generate_medical_summary(dialogue)
+        if pipeline_v2.is_enabled():
+            summary = run_v2_finalization(session)
+            if not summary:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="No audio available for this session. Please record audio first."
+                )
+        else:
+            if not session.segments:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="No transcription segments available. Please record audio first."
+                )
+            dialogue = format_segments_as_dialogue(session.segments)
+            summary = generate_medical_summary(dialogue)
+
         logger.info(f"External summary generated: {len(summary)} characters")
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error generating summary: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Error generating summary: {str(e)}"
         )
-    
+
     del SESSIONS[session_id]
+    pipeline_v2.discard_audio(session_id)
     if session_id in EXTERNAL_SESSION_PARTNER:
         del EXTERNAL_SESSION_PARTNER[session_id]
     
