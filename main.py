@@ -347,17 +347,29 @@ def ingest_chunk(
     externo JSON), que antes repetiam este bloco.
     """
     if pipeline_v2.is_enabled():
-        # V2: acumula o parcial para a passada única do finalize e transcreve
-        # sem diarização apenas para alimentar o preview ao vivo. A atribuição
-        # de falante acontece no finalize, sobre o texto inteiro.
-        pipeline_v2.append_audio(session.session_id, content)
+        # V2: o parcial só é acumulado. A transcrição acontece uma vez no
+        # finalize, sobre a gravação inteira — é isso que elimina a fronteira de
+        # chunk cortando palavra e permite atribuir falante com o contexto todo.
+        total = pipeline_v2.append_audio(session.session_id, content)
+        raw_segments = []
 
-        preview_text = pipeline_v2.transcribe(
-            get_openai_client(), content, filename=filename or "chunk.webm"
-        )
-        raw_segments = (
-            [{"speaker": "indefinido", "start": 0.0, "end": 0.0, "text": preview_text}]
-            if preview_text else []
+        if pipeline_v2.preview_enabled():
+            # Transcreve o buffer acumulado, não o parcial isolado: com gravação
+            # contínua só o primeiro parcial tem cabeçalho de container, então o
+            # fragmento sozinho não é um arquivo válido.
+            preview_text = pipeline_v2.transcribe(
+                get_openai_client(),
+                pipeline_v2.get_audio(session.session_id),
+                filename=filename or "chunk.webm",
+            )
+            if preview_text:
+                session.segments = [
+                    Segment(speaker_label="indefinido", start=0.0, end=0.0, text=preview_text)
+                ]
+
+        logger.info(
+            "V2: parcial %d acumulado na sessão %s (%d bytes no total)",
+            chunk_index, session.session_id, total,
         )
     else:
         raw_segments = transcribe_audio_chunk(tmp_path, language="pt")

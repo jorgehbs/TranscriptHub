@@ -62,6 +62,23 @@ def is_enabled() -> bool:
     return os.environ.get("TRANSCRIPTION_V2", "false").strip().lower() == "true"
 
 
+def preview_enabled() -> bool:
+    """
+    Indica se o preview ao vivo deve ser transcrito durante a consulta.
+
+    Desligado por padrão, e a razão é técnica antes de ser de custo: com
+    gravação contínua (timeslice), apenas o primeiro parcial carrega o cabeçalho
+    do container. Os seguintes são continuação e não são arquivos de áudio
+    válidos isoladamente — mandá-los sozinhos para a API falha.
+
+    Ligado, o preview transcreve o buffer acumulado, que é sempre um arquivo
+    válido. O custo é quadrático: numa consulta de 20 minutos com parciais de
+    30 s, são ~40 transcrições de duração crescente em vez de uma só. Ligue
+    apenas se a exibição do texto durante a consulta for necessária.
+    """
+    return os.environ.get("TRANSCRIPTION_V2_PREVIEW", "false").strip().lower() == "true"
+
+
 # ---------------------------------------------------------------------------
 # Retenção do áudio da sessão
 # ---------------------------------------------------------------------------
