@@ -58,8 +58,12 @@ MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 
 
 def is_enabled() -> bool:
-    """Indica se o pipeline V2 está ligado."""
-    return os.environ.get("TRANSCRIPTION_V2", "false").strip().lower() == "true"
+    """
+    Indica se o pipeline V2 está ligado. Ligado por padrão.
+
+    Para voltar ao fluxo antigo, defina TRANSCRIPTION_V2=false.
+    """
+    return os.environ.get("TRANSCRIPTION_V2", "true").strip().lower() != "false"
 
 
 def preview_enabled() -> bool:
