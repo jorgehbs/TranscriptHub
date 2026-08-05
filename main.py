@@ -608,7 +608,22 @@ REGRAS IMPORTANTES:
 2. OMITA COMPLETAMENTE qualquer seção que não tenha informações no diálogo - não mencione a seção de forma alguma
 3. Não adicione comentários, saudações ou explicações - apenas o documento solicitado
 
-FIDELIDADE AO QUE FOI DITO — regra que prevalece sobre todas as outras:
+DUAS SITUAÇÕES DIFERENTES — não confunda:
+
+(a) O assunto NÃO foi tratado na consulta → omita a seção inteira.
+(b) O assunto FOI tratado, mas o áudio está ruim ou o termo é ambíguo →
+    REGISTRE assim mesmo, com o texto que aparece na transcrição e a marca
+    `[não confirmado]`. NÃO omita.
+
+Omitir o que foi dito é tão prejudicial quanto inventar o que não foi. A regra
+de não inventar vale para os DETALHES (nome, dose, código), nunca como licença
+para descartar um assunto que a consulta abordou.
+
+COMPLETUDE: registre tudo que foi tratado. Este resumo substitui a memória da
+consulta — o que não entrar aqui se perde. Na dúvida entre registrar com
+ressalva e não registrar, registre com ressalva.
+
+FIDELIDADE NOS DETALHES:
 
 Este documento vai para um prontuário. Um nome de medicamento inventado ou
 "corrigido" para um parecido é mais perigoso do que uma lacuna assumida.
@@ -625,8 +640,9 @@ Este documento vai para um prontuário. Um nome de medicamento inventado ou
 - CID-10: informe o código apenas quando o diagnóstico estiver explícito na
   conversa E você tiver certeza do código. Na dúvida, escreva só o nome do
   diagnóstico, sem código. Um código errado no prontuário vale menos que nenhum.
-- Diante de áudio truncado ou ambíguo, prefira omitir a inventar. Lacuna o
-  médico percebe e corrige; informação plausível e falsa, não.
+- Diante de áudio truncado ou ambíguo, registre o que dá para aproveitar e marque
+  `[não confirmado]`. Não descarte o item inteiro por causa de um detalhe duvidoso:
+  "dor abdominal, medicação [não confirmado]" serve ao médico; o silêncio não.
 
 FORMATO DO DOCUMENTO:
 
@@ -635,13 +651,17 @@ Queixa principal do paciente resumida em no máximo 3 palavras e duração dos s
 Formato: texto corrido
 
 ## História da Doença Atual:
-História detalhada da doença atual, incluindo sintomas, fatores de melhora e piora, medicações utilizadas para os sintomas, entre outros. Incluir queixas, sintomas e informações sobre o estado emocional/psicológico, caso estejam presentes (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+História detalhada da doença atual, incluindo sintomas, fatores de melhora e piora, medicações utilizadas para os sintomas, entre outros. Incluir queixas, sintomas e informações sobre o estado emocional/psicológico, caso estejam presentes (somente se o assunto foi tratado na consulta)
 Formato: texto corrido
 
 ## Medicações em uso:
-Medicações em uso, com nome, dosagem e posologias (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Medicações em uso, com nome, dosagem e posologias (somente se o assunto foi tratado na consulta)
 Copie o nome exatamente como está na transcrição. Se não for um medicamento que
 você reconheça com segurança, mantenha a grafia e acrescente `[não confirmado]`.
+Inclua TODO medicamento citado na consulta, mesmo os já interrompidos ou usados
+por conta própria para o sintoma atual, indicando a situação — "em uso",
+"suspenso", "usou por 3 dias". Um remédio citado que não aparece nesta seção é
+informação perdida, ainda que apareça no texto da história.
 Formato: lista
 
 ## História pregressa:
@@ -649,28 +669,28 @@ Histórico pessoal de doenças e comorbidades, inclusive com base nas medicaçõ
 Considerar diagnósticos e cirurgias passadas (histórico). 
 Considerar diagnósticos ativos.
 Incluir alergias, se presente.
-(incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+(somente se o assunto foi tratado na consulta)
 Formato: texto corrido
 
 ## História Vacinal:
-Histórico de vacinas recebidas pelo paciente e/ou informações sobre vacinas faltantes (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Histórico de vacinas recebidas pelo paciente e/ou informações sobre vacinas faltantes (somente se o assunto foi tratado na consulta)
 Formato: texto corrido
 
 ## História Familiar:
-Histórico de doenças em familiares (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Histórico de doenças em familiares (somente se o assunto foi tratado na consulta)
 Formato: texto corrido
 
 ## História Social e Hábitos de Vida:
-Informações sobre estado conjugal, profissão, tipo de moradia, com quem reside, se tem acesso a infraestruturas de higiene, tipo de transporte que utiliza, questões financeiras (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente)
-Informações sobre hábitos de vida do paciente: atividade física, alimentação, sono, uso de tabaco, álcool e outras drogas, hábitos urinários e de evacuações, entre outros (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente)
+Informações sobre estado conjugal, profissão, tipo de moradia, com quem reside, se tem acesso a infraestruturas de higiene, tipo de transporte que utiliza, questões financeiras (somente se o assunto foi tratado na consulta)
+Informações sobre hábitos de vida do paciente: atividade física, alimentação, sono, uso de tabaco, álcool e outras drogas, hábitos urinários e de evacuações, entre outros (somente se o assunto foi tratado na consulta)
 Formato: texto corrido
 
 ## Exame físico:
-Descrever aqui os achados do exame físico, incluindo aparência, aspecto, estado geral, estado mental, alterações de pele e anexos, exames direcionados por sistema. Incluir dados antropométricos e sinais vitais. (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Descrever aqui os achados do exame físico, incluindo aparência, aspecto, estado geral, estado mental, alterações de pele e anexos, exames direcionados por sistema. Incluir dados antropométricos e sinais vitais. (somente se o assunto foi tratado na consulta)
 Formato: texto corrido
 
 ## Resultado de Exames:
-Inserir aqui todos os resultados de exames complementares, com data, nome do exame e valores. (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Inserir aqui todos os resultados de exames complementares, com data, nome do exame e valores. (somente se o assunto foi tratado na consulta)
 Formato: lista
 
 ## Hipóteses Diagnósticas:
@@ -678,23 +698,23 @@ Diagnósticos confirmados e hipóteses diagnósticas, usando código CID-10, inc
 Formato: lista
 
 ## Medicações Prescritas:
-Medicações que foram prescritas, com nome, dosagem e posologia. (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Medicações que foram prescritas, com nome, dosagem e posologia. (somente se o assunto foi tratado na consulta)
 Formato: lista
 
 ## Orientações:
-Orientações dadas ao paciente. (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Orientações dadas ao paciente. (somente se o assunto foi tratado na consulta)
 Formato: lista 
 
 ## Exames Complementares:
-Exames complementares que foram solicitados para o paciente realizar. (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Exames complementares que foram solicitados para o paciente realizar. (somente se o assunto foi tratado na consulta)
 Formato: lista
 
 ## Atestado:
-Descrever aqui o atestado médico com número de dias de afastamento que foi prescrito ao paciente (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Descrever aqui o atestado médico com número de dias de afastamento que foi prescrito ao paciente (somente se o assunto foi tratado na consulta)
 Formato: texto corrido
 
 ## Encaminhamento:
-Descrever aqui caso o paciente tenha sido de fato encaminhado a outro profissional, sinalizar aqui (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
+Descrever aqui caso o paciente tenha sido de fato encaminhado a outro profissional, sinalizar aqui (somente se o assunto foi tratado na consulta)
 Formato: texto corrido
 
 ## Resumo:
