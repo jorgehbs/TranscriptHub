@@ -51,6 +51,29 @@ TRANSCRIPTION_CONTEXT = os.environ.get(
     "diagnósticos, códigos CID e termos clínicos.",
 )
 
+# Vocabulário do consultório: lista de nomes que o transcritor deve reconhecer.
+#
+# É a defesa mais eficaz contra nome de remédio errado, porque age na origem.
+# Sem isto, o modelo ouve um som e escolhe a palavra mais provável do português
+# geral — e "losartana" perde para palavras comuns. Com o nome na lista, ele
+# passa a ser candidato natural.
+#
+# Preencha com os medicamentos que este consultório de fato prescreve. O
+# histórico de prescrições do PrescHub é a fonte certa: são exatamente os nomes
+# que vão aparecer nas consultas deste médico.
+TRANSCRIPTION_VOCABULARY = os.environ.get("TRANSCRIPTION_VOCABULARY", "").strip()
+
+
+def build_transcription_prompt() -> str:
+    """Monta o contexto enviado ao transcritor, com o vocabulário se houver."""
+    if not TRANSCRIPTION_VOCABULARY:
+        return TRANSCRIPTION_CONTEXT
+
+    return (
+        f"{TRANSCRIPTION_CONTEXT} "
+        f"Termos que podem aparecer: {TRANSCRIPTION_VOCABULARY}."
+    )
+
 # Teto da API de transcrição da OpenAI. Uma consulta de 20 minutos em opus dá
 # cerca de 4 MB, e uma de uma hora cabe folgado — por isso a transcrição final
 # pode ser feita numa chamada única, sem fatiar.
@@ -146,7 +169,7 @@ def transcribe(openai_client, audio: bytes, filename: str = "audio.webm",
         model=TRANSCRIPTION_MODEL,
         file=stream,
         language=language,
-        prompt=TRANSCRIPTION_CONTEXT,
+        prompt=build_transcription_prompt(),
     )
 
     text = getattr(response, "text", "") or ""
@@ -258,6 +281,60 @@ def attribute_and_summarize(
         len(utterances), len(summary),
     )
     return speakers, summary
+
+
+_LINHA_MEDICAMENTO = re.compile(r"^\s*[-*•]\s*(.+)$", re.MULTILINE)
+_PALAVRA = re.compile(r"[a-záàâãéêíóôõúüç]{4,}", re.IGNORECASE)
+
+
+def auditar_medicamentos(transcript: str, resumo: str) -> List[str]:
+    """
+    Aponta medicamentos do resumo cujo nome não aparece na transcrição.
+
+    Última rede antes do prontuário: se o modelo trocou "losartona" por
+    "Losartana", ou acrescentou um remédio que ninguém citou, a palavra não vai
+    estar no texto transcrito. Não corrige nada — apenas devolve o que não bate,
+    para ser marcado e revisado por quem assina.
+    """
+    if not transcript or not resumo:
+        return []
+
+    # Isola a seção de medicações; fora dela, nomes podem aparecer em texto corrido
+    secao = ""
+    capturando = False
+    for linha in resumo.split("\n"):
+        if linha.strip().startswith("##"):
+            capturando = "medica" in linha.lower()
+            continue
+        if capturando:
+            secao += linha + "\n"
+
+    if not secao.strip():
+        return []
+
+    transcript_normalizado = transcript.lower()
+    suspeitos: List[str] = []
+
+    for item in _LINHA_MEDICAMENTO.findall(secao):
+        if "[não confirmado]" in item.lower():
+            continue  # o modelo já sinalizou
+
+        # A primeira palavra longa da linha costuma ser o nome do medicamento
+        palavras = _PALAVRA.findall(item)
+        if not palavras:
+            continue
+
+        nome = palavras[0].lower()
+        if nome not in transcript_normalizado:
+            suspeitos.append(item.strip())
+
+    if suspeitos:
+        logger.warning(
+            "V2: %d medicamento(s) do resumo não aparecem na transcrição: %s",
+            len(suspeitos), suspeitos,
+        )
+
+    return suspeitos
 
 
 def _parse_attribution(content: str, expected: int) -> Tuple[List[str], str]:

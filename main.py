@@ -412,6 +412,17 @@ def run_v2_finalization(session: SessionState) -> str:
         openai_client, utterances, MEDICAL_SUMMARY_PROMPT
     )
 
+    # Marca medicamentos que o resumo cita mas que não aparecem na transcrição.
+    # Não remove nada: quem assina o prontuário decide, mas decide sabendo.
+    suspeitos = pipeline_v2.auditar_medicamentos(transcript, summary)
+    if suspeitos:
+        summary += (
+            "\n\n---\n"
+            "⚠️ **Revisar**: os itens abaixo aparecem no resumo mas não foram "
+            "encontrados na transcrição. Confira antes de validar.\n"
+            + "\n".join(f"- {s}" for s in suspeitos)
+        )
+
     # Substitui o preview pelos segmentos definitivos. Os tempos ficam zerados:
     # o gpt-transcribe não devolve timestamps, e a timeline por fala não é usada
     # a jusante — o que segue para o prontuário é o texto atribuído e o resumo.
@@ -595,9 +606,27 @@ MEDICAL_SUMMARY_PROMPT = """Você é um assistente médico especializado em docu
 REGRAS IMPORTANTES:
 1. Inclua APENAS as seções que tiverem informações explicitamente mencionadas no diálogo
 2. OMITA COMPLETAMENTE qualquer seção que não tenha informações no diálogo - não mencione a seção de forma alguma
-3. Use nomes de medicamentos reais e válidos em português
-4. Para hipóteses diagnósticas, use códigos CID-10 válidos
-5. Não adicione comentários, saudações ou explicações - apenas o documento solicitado
+3. Não adicione comentários, saudações ou explicações - apenas o documento solicitado
+
+FIDELIDADE AO QUE FOI DITO — regra que prevalece sobre todas as outras:
+
+Este documento vai para um prontuário. Um nome de medicamento inventado ou
+"corrigido" para um parecido é mais perigoso do que uma lacuna assumida.
+
+- Reproduza nome de medicamento, dose e posologia EXATAMENTE como aparecem na
+  transcrição. Não normalize, não corrija grafia, não troque por um princípio
+  ativo parecido, não complete uma marca a partir de um fragmento.
+- Se a transcrição trouxer algo que não é um medicamento reconhecível, transcreva
+  como está e marque: `[não confirmado]`. Exemplo: `losartona 50mg [não confirmado]`.
+- Se a dose não foi dita, escreva `dose não informada`. Nunca preencha com a
+  dose usual do medicamento.
+- Nunca acrescente medicamento que não apareça na transcrição, ainda que seja o
+  esperado para o diagnóstico.
+- CID-10: informe o código apenas quando o diagnóstico estiver explícito na
+  conversa E você tiver certeza do código. Na dúvida, escreva só o nome do
+  diagnóstico, sem código. Um código errado no prontuário vale menos que nenhum.
+- Diante de áudio truncado ou ambíguo, prefira omitir a inventar. Lacuna o
+  médico percebe e corrige; informação plausível e falsa, não.
 
 FORMATO DO DOCUMENTO:
 
@@ -611,7 +640,8 @@ Formato: texto corrido
 
 ## Medicações em uso:
 Medicações em uso, com nome, dosagem e posologias (incluir apenas se mencionado explicitamente na transcrição ou nas anotações. Caso contrário, omitir completamente - não aparecer qualquer menção ao item nessa situação)
-Utilize nomes de medicamentos reais e válidos em português.
+Copie o nome exatamente como está na transcrição. Se não for um medicamento que
+você reconheça com segurança, mantenha a grafia e acrescente `[não confirmado]`.
 Formato: lista
 
 ## História pregressa:
