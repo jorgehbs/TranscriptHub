@@ -19,6 +19,7 @@ from datetime import datetime
 from typing import Dict, Optional, List
 
 from fastapi import FastAPI, File, Form, UploadFile, HTTPException, status, Depends, Header, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, Response, JSONResponse
@@ -548,7 +549,8 @@ async def process_chunk(
         tmp_path = tmp_file.name
     
     try:
-        segments_added = ingest_chunk(
+        segments_added = await run_in_threadpool(
+            ingest_chunk,
             session=session,
             content=content,
             tmp_path=tmp_path,
@@ -812,8 +814,14 @@ async def generate_summary(session_id: str):
     if pipeline_v2.is_enabled():
         # V2: transcreve o áudio inteiro numa passada e resolve falantes +
         # resumo numa única chamada. Não depende dos segmentos de preview.
+        #
+        # run_in_threadpool: a finalização faz chamadas OpenAI síncronas que,
+        # numa consulta longa, passam de 120 s. Rodando direto no endpoint
+        # async elas congelam o event loop, o heartbeat do worker para de
+        # chegar ao gunicorn e ele mata o processo (WORKER TIMEOUT) — levando
+        # junto todas as sessões em memória. No threadpool o loop segue vivo.
         try:
-            summary = run_v2_finalization(session)
+            summary = await run_in_threadpool(run_v2_finalization, session)
         except Exception as e:
             logger.error(f"Error generating summary (V2): {e}")
             raise HTTPException(
@@ -841,7 +849,9 @@ async def generate_summary(session_id: str):
     logger.info(f"Dialogue length: {len(dialogue)} characters")
 
     try:
-        summary = generate_medical_summary(dialogue)
+        # Threadpool pelo mesmo motivo do caminho V2: chamada OpenAI síncrona
+        # não pode rodar sobre o event loop.
+        summary = await run_in_threadpool(generate_medical_summary, dialogue)
         logger.info(f"Summary generated successfully: {len(summary)} characters")
     except Exception as e:
         logger.error(f"Error generating summary: {e}")
@@ -1013,7 +1023,8 @@ async def external_process_chunk(
         tmp_path = tmp_file.name
     
     try:
-        segments_added = ingest_chunk(
+        segments_added = await run_in_threadpool(
+            ingest_chunk,
             session=session,
             content=content,
             tmp_path=tmp_path,
@@ -1109,7 +1120,8 @@ async def external_process_chunk_json(
         tmp_path = tmp_file.name
     
     try:
-        segments_added = ingest_chunk(
+        segments_added = await run_in_threadpool(
+            ingest_chunk,
             session=session,
             content=audio_data,
             tmp_path=tmp_path,
@@ -1173,7 +1185,11 @@ async def external_finalize_session(
 
     try:
         if pipeline_v2.is_enabled():
-            summary = run_v2_finalization(session)
+            # Threadpool: a finalização V2 retranscreve o áudio inteiro e gera
+            # o resumo — em consulta longa isso passa dos 120 s do gunicorn.
+            # Bloqueando o event loop, o heartbeat some e o worker é morto no
+            # meio da requisição (WORKER TIMEOUT), perdendo todas as sessões.
+            summary = await run_in_threadpool(run_v2_finalization, session)
             if not summary:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
@@ -1186,7 +1202,7 @@ async def external_finalize_session(
                     detail="No transcription segments available. Please record audio first."
                 )
             dialogue = format_segments_as_dialogue(session.segments)
-            summary = generate_medical_summary(dialogue)
+            summary = await run_in_threadpool(generate_medical_summary, dialogue)
 
         logger.info(f"External summary generated: {len(summary)} characters")
     except HTTPException:
