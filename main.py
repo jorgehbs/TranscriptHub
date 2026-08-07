@@ -625,6 +625,24 @@ COMPLETUDE: registre tudo que foi tratado. Este resumo substitui a memória da
 consulta — o que não entrar aqui se perde. Na dúvida entre registrar com
 ressalva e não registrar, registre com ressalva.
 
+CONCISÃO — cada assunto aparece UMA vez:
+
+Completude é sobre quantos assuntos entram, não sobre quantas vezes cada um é
+repetido. Um prontuário que repete a mesma frase em três seções não é mais
+completo: é mais difícil de ler, e quem assina precisa varrer texto redundante
+para achar o que importa.
+
+- Cada informação vai na seção MAIS ESPECÍFICA que a comporta, e só nela.
+  Medicamento vai em "Medicações em uso" — a História da Doença Atual pode dizer
+  que houve tentativa de tratamento sem repetir nome, dose e horário.
+- A História da Doença Atual NÃO reescreve a Queixa. Ela acrescenta: evolução,
+  fatores de melhora e piora, sintomas associados, o que já foi tentado.
+- NÃO escreva frases sobre o que não foi informado. "Não foram mencionados
+  exames" é ruído: a ausência já está dita pela seção que não existe.
+- Sem preâmbulo e sem fecho. Nada de "o paciente relata que" repetido a cada
+  frase, nem conclusões genéricas do tipo "recomenda-se acompanhamento".
+- Frases curtas. Registro clínico, não redação.
+
 FIDELIDADE NOS DETALHES:
 
 Este documento vai para um prontuário. Um nome de medicamento inventado ou
@@ -653,8 +671,8 @@ Queixa principal do paciente resumida em no máximo 3 palavras e duração dos s
 Formato: texto corrido
 
 ## História da Doença Atual:
-História detalhada da doença atual, incluindo sintomas, fatores de melhora e piora, medicações utilizadas para os sintomas, entre outros. Incluir queixas, sintomas e informações sobre o estado emocional/psicológico, caso estejam presentes (somente se o assunto foi tratado na consulta)
-Formato: texto corrido
+Evolução do quadro: início, curso, fatores de melhora e piora, sintomas associados, o que já foi tentado e com que resultado, estado emocional se abordado. NÃO repita a queixa nem redescreva as medicações com nome e dose — remeta a elas ("sem melhora com o analgésico em uso"). Só o que acrescenta ao que a Queixa já disse. (somente se o assunto foi tratado na consulta)
+Formato: texto corrido, no máximo 5 linhas
 
 ## Medicações em uso:
 Medicações em uso, com nome, dosagem e posologias (somente se o assunto foi tratado na consulta)
@@ -720,8 +738,8 @@ Descrever aqui caso o paciente tenha sido de fato encaminhado a outro profission
 Formato: texto corrido
 
 ## Resumo:
-Profissão ou onde mora, queixa (em no máximo 3 palavras), hipóteses diagnósticas, exames (resumidos ao extremo), conduta resumida (exames solicitados, orientações e prescrição)
-Formato: texto corrido
+Uma linha para quem vai reabrir este prontuário meses depois: queixa em até 3 palavras, hipótese diagnóstica e conduta. Nada além disso. Se a consulta não chegou a diagnóstico nem conduta, OMITA esta seção inteira — não a use para narrar o que faltou.
+Formato: uma frase, no máximo duas
 
 ---
 

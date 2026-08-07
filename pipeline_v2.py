@@ -58,10 +58,52 @@ TRANSCRIPTION_CONTEXT = os.environ.get(
 # geral — e "losartana" perde para palavras comuns. Com o nome na lista, ele
 # passa a ser candidato natural.
 #
-# Preencha com os medicamentos que este consultório de fato prescreve. O
-# histórico de prescrições do PrescHub é a fonte certa: são exatamente os nomes
-# que vão aparecer nas consultas deste médico.
-TRANSCRIPTION_VOCABULARY = os.environ.get("TRANSCRIPTION_VOCABULARY", "").strip()
+# A base abaixo cobre o que se ouve num consultório clínico brasileiro. Não
+# pretende ser exaustiva: prioriza os nomes de uso frequente e os que o
+# transcritor erra com mais facilidade por soarem como palavras comuns.
+VOCABULARIO_BASE = (
+    "dipirona, paracetamol, ibuprofeno, nimesulida, diclofenaco, cetoprofeno, "
+    "omeprazol, pantoprazol, esomeprazol, ranitidina, domperidona, bromoprida, "
+    "ondansetrona, dimenidrinato, simeticona, "
+    "losartana, valsartana, enalapril, captopril, anlodipino, nifedipino, "
+    "atenolol, propranolol, metoprolol, carvedilol, bisoprolol, "
+    "hidroclorotiazida, clortalidona, furosemida, espironolactona, "
+    "sinvastatina, atorvastatina, rosuvastatina, ezetimiba, fenofibrato, "
+    "metformina, glibenclamida, gliclazida, empagliflozina, dapagliflozina, "
+    "insulina NPH, insulina regular, levotiroxina, "
+    "prednisona, prednisolona, dexametasona, hidrocortisona, "
+    "amoxicilina, clavulanato, azitromicina, cefalexina, ceftriaxona, "
+    "ciprofloxacino, levofloxacino, sulfametoxazol, trimetoprima, "
+    "metronidazol, nitrofurantoína, fosfomicina, fluconazol, aciclovir, "
+    "ivermectina, albendazol, "
+    "loratadina, desloratadina, cetirizina, dexclorfeniramina, hidroxizina, "
+    "salbutamol, fenoterol, ipratrópio, budesonida, formoterol, beclometasona, "
+    "montelucaste, prednisolona, "
+    "sertralina, fluoxetina, escitalopram, paroxetina, venlafaxina, "
+    "bupropiona, amitriptilina, nortriptilina, trazodona, mirtazapina, "
+    "clonazepam, alprazolam, diazepam, zolpidem, quetiapina, risperidona, "
+    "olanzapina, lítio, ácido valproico, carbamazepina, lamotrigina, "
+    "gabapentina, pregabalina, "
+    "alopurinol, colchicina, varfarina, rivaroxabana, apixabana, clopidogrel, "
+    "ácido acetilsalicílico, AAS, sildenafila, tadalafila, tansulosina, "
+    "finasterida, dutasterida, "
+    "ácido fólico, sulfato ferroso, vitamina D, colecalciferol, cianocobalamina, "
+    "carbonato de cálcio, alendronato, "
+    "hemograma, creatinina, ureia, TSH, T4 livre, glicemia de jejum, "
+    "hemoglobina glicada, colesterol total, HDL, LDL, triglicerídeos, "
+    "TGO, TGP, gama GT, PCR, VHS, EAS, urocultura, "
+    "ultrassonografia, tomografia, ressonância magnética, eletrocardiograma, "
+    "ecocardiograma, endoscopia, colonoscopia"
+)
+
+# O consultório pode acrescentar nomes próprios pela variável de ambiente. Eles
+# somam à base, não a substituem — o histórico de prescrições do PrescHub é a
+# fonte certa para essa lista, porque traz exatamente os nomes que aparecem nas
+# consultas deste médico.
+_VOCABULARIO_EXTRA = os.environ.get("TRANSCRIPTION_VOCABULARY", "").strip()
+TRANSCRIPTION_VOCABULARY = (
+    f"{VOCABULARIO_BASE}, {_VOCABULARIO_EXTRA}" if _VOCABULARIO_EXTRA else VOCABULARIO_BASE
+)
 
 
 def build_transcription_prompt() -> str:
