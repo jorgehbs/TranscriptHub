@@ -1,0 +1,7 @@
+.git
+__pycache__
+*.pyc
+attached_assets
+uv.lock
+replit.md
+swe.md
