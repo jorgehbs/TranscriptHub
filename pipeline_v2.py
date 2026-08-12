@@ -184,6 +184,7 @@ def discard_audio(session_id: str) -> None:
     SESSION_AUDIO.pop(session_id, None)
     SESSION_TEXTO.pop(session_id, None)
     SESSION_SEGUNDOS_OK.pop(session_id, None)
+    SESSION_FALAS.pop(session_id, None)
     _LOCKS.pop(session_id, None)
 
 
@@ -217,6 +218,15 @@ def discard_audio(session_id: str) -> None:
 SESSION_TEXTO: Dict[str, str] = {}
 SESSION_SEGUNDOS_OK: Dict[str, float] = {}
 
+# Falas já atribuídas durante a consulta: lista de (fala, falante) na ordem.
+#
+# É o que torna o finalize rápido em consulta longa. Antes, a chamada final
+# devolvia um rótulo de falante para CADA fala — numa consulta de 30 minutos,
+# ~150 rótulos gerados como saída, e é o volume de saída que faz o tempo crescer
+# com a duração. Atribuindo durante a consulta, a chamada final só precisa
+# produzir o resumo, cuja saída é curta e constante.
+SESSION_FALAS: Dict[str, List[Tuple[str, str]]] = {}
+
 # Um cadeado por sessão: o trabalho em segundo plano e o finalize disputam o
 # mesmo estado. Sem isto, um recorte em andamento poderia gravar por cima do
 # que o finalize acabou de ler.
@@ -246,6 +256,20 @@ def incremental_ligado() -> bool:
     Para voltar a transcrever tudo só no fim, defina TRANSCRIPTION_INCREMENTAL=false.
     """
     return os.environ.get("TRANSCRIPTION_INCREMENTAL", "true").strip().lower() != "false"
+
+
+def atribuicao_incremental_ligada() -> bool:
+    """
+    Indica se a atribuição de falante acontece durante a consulta. Ligada por padrão.
+
+    Desligada (TRANSCRIPTION_ATRIBUICAO_INCREMENTAL=false), o finalize volta a
+    atribuir e resumir numa chamada só — mais lento em consulta longa, porém com
+    a atribuição feita sobre o texto inteiro de uma vez. Só a atribuição muda; a
+    transcrição durante a consulta continua valendo.
+    """
+    return os.environ.get(
+        "TRANSCRIPTION_ATRIBUICAO_INCREMENTAL", "true"
+    ).strip().lower() != "false"
 
 
 def _duracao_pelo_cabecalho(caminho: str) -> Optional[float]:
@@ -458,9 +482,23 @@ def transcrever_o_que_deu(openai_client, session_id: str) -> bool:
         SESSION_TEXTO[session_id] = (anterior + " " + texto).strip() if anterior else texto
         SESSION_SEGUNDOS_OK[session_id] = corte
 
+        # Atribui os falantes deste trecho agora, ainda em segundo plano, para
+        # que o finalize não precise atribuir a consulta inteira de uma vez.
+        # Se estiver desligado ou falhar, SESSION_FALAS fica vazio e o finalize
+        # cai no caminho antigo (atribuir tudo no fim) — nada se perde.
+        if atribuicao_incremental_ligada():
+            falas_trecho = split_into_utterances(texto)
+            if falas_trecho:
+                falantes = atribuir_falantes(openai_client, falas_trecho)
+                SESSION_FALAS.setdefault(session_id, []).extend(
+                    zip(falas_trecho, falantes)
+                )
+
         logger.info(
-            "Transcrição parcial: %.1fs → %.1fs de %.1fs (%d caracteres no total)",
-            ja_feito, corte, total, len(SESSION_TEXTO[session_id]),
+            "Transcrição parcial: %.1fs → %.1fs de %.1fs (%d caracteres, %d falas atribuídas)",
+            ja_feito, corte, total,
+            len(SESSION_TEXTO[session_id]),
+            len(SESSION_FALAS.get(session_id, [])),
         )
         return True
     except Exception as e:
@@ -512,6 +550,70 @@ def transcricao_completa(openai_client, session_id: str) -> str:
             ja_feito, restante,
         )
         return (adiantado + " " + cauda).strip() if cauda else adiantado
+
+
+def finalizar_com_atribuicao_pronta(
+    openai_client, session_id: str, summary_spec: str
+) -> Optional[Tuple[List[str], List[str], str, str]]:
+    """
+    Finalize rápido: aproveita as falas já atribuídas durante a consulta.
+
+    Devolve (falas, falantes, resumo, transcrição) ou None.
+
+    None significa "não havia atribuição adiantada" — a consulta foi curta, o
+    incremental estava desligado, ou falhou. Nesse caso quem chamou usa o caminho
+    de sempre (atribuir e resumir a consulta inteira de uma vez). É o que mantém
+    a coisa à prova de falha: o ganho é oportunista, a correção é garantida.
+
+    O trabalho aqui é pequeno de propósito: transcreve só a cauda, atribui só a
+    cauda, e faz UMA chamada de resumo cuja saída não cresce com a duração.
+    """
+    if not atribuicao_incremental_ligada():
+        return None
+
+    lock = _lock_da_sessao(session_id)
+    with lock:
+        falas_prontas = list(SESSION_FALAS.get(session_id, []))
+        if not falas_prontas:
+            return None  # nada adiantado — cai no caminho antigo
+
+        audio = get_audio(session_id)
+        if not audio:
+            return None
+
+        adiantado_texto = SESSION_TEXTO.get(session_id, "")
+        ja_feito = SESSION_SEGUNDOS_OK.get(session_id, 0.0)
+        total = duracao_segundos(audio)
+
+        # Transcreve e atribui a cauda — o pedaço gravado desde o último corte,
+        # que ainda não passou pelo trabalho de segundo plano.
+        cauda_texto = ""
+        if total is not None and total - ja_feito > 0.5:
+            trecho = recortar(audio, ja_feito, total)
+            if trecho:
+                cauda_texto = transcribe(openai_client, trecho, filename="cauda.mp3")
+
+        falas = [f for f, _ in falas_prontas]
+        falantes = [s for _, s in falas_prontas]
+
+        if cauda_texto:
+            falas_cauda = split_into_utterances(cauda_texto)
+            if falas_cauda:
+                falantes_cauda = atribuir_falantes(openai_client, falas_cauda)
+                falas.extend(falas_cauda)
+                falantes.extend(falantes_cauda)
+
+        transcript = (adiantado_texto + " " + cauda_texto).strip() if cauda_texto else adiantado_texto
+
+        logger.info(
+            "Finalize rápido: %d falas já atribuídas + %.1fs de cauda",
+            len(falas_prontas), (total - ja_feito) if total else 0.0,
+        )
+
+    # Fora do cadeado: a chamada de resumo é a parte demorada e não mexe no
+    # estado da sessão. Segurá-lo aqui só bloquearia parciais tardios à toa.
+    resumo = resumir_falas_atribuidas(openai_client, falas, falantes, summary_spec)
+    return falas, falantes, resumo, transcript
 
 
 # ---------------------------------------------------------------------------
@@ -608,6 +710,109 @@ Responda com um único objeto JSON, sem cercas de código e sem texto em volta:
 }}
 
 O array "falantes" deve conter uma entrada para cada fala recebida, na ordem."""
+
+
+# Só a Parte 1, para rodar durante a consulta sobre um trecho pequeno.
+ATRIBUICAO_SO_FALANTE = """Você recebe algumas falas de uma consulta médica em português do Brasil, numeradas.
+
+Diga quem falou cada uma. Use exatamente um destes valores:
+  "medico"      — quem conduz a consulta, pergunta, examina, orienta, prescreve
+  "paciente"    — quem relata sintomas, responde, descreve queixas
+  "terceiro"    — acompanhante, familiar ou outra pessoa presente
+  "indefinido"  — quando não há como decidir pelo conteúdo
+
+Falas curtas como "sim", "certo" ou "uhum" seguem o turno de conversa em volta.
+NÃO reescreva, corrija nem resuma as falas. Devolva só índice e falante.
+
+Responda com um único objeto JSON, sem cercas de código e sem texto em volta:
+{"falantes": [{"i": 0, "f": "medico"}, {"i": 1, "f": "paciente"}]}
+
+Uma entrada para cada fala recebida, na ordem."""
+
+
+def atribuir_falantes(openai_client, utterances: List[str]) -> List[str]:
+    """
+    Atribui falante a um lote de falas, sem gerar resumo.
+
+    Roda durante a consulta, sobre o trecho recém-transcrito. Como cada trecho é
+    curto, a saída é curta — ao contrário da atribuição da consulta inteira, que
+    era o que pesava no finalize. Falha vira "indefinido", nunca exceção.
+    """
+    if not utterances:
+        return []
+
+    numbered = "\n".join(f"{i}: {text}" for i, text in enumerate(utterances))
+
+    try:
+        response = openai_client.chat.completions.create(
+            model=SUMMARY_MODEL,
+            messages=[
+                {"role": "system", "content": "Responde sempre em JSON válido."},
+                {"role": "user", "content": f"{ATRIBUICAO_SO_FALANTE}\n\nFALAS:\n{numbered}"},
+            ],
+            response_format={"type": "json_object"},
+        )
+        content = response.choices[0].message.content or "{}"
+    except Exception as e:
+        logger.warning("Atribuição do trecho falhou (fica indefinido): %s", e)
+        return ["indefinido"] * len(utterances)
+
+    speakers, _ = _parse_attribution(content, len(utterances))
+    return speakers
+
+
+def resumir_falas_atribuidas(
+    openai_client,
+    utterances: List[str],
+    speakers: List[str],
+    summary_spec: str,
+) -> str:
+    """
+    Gera SÓ o resumo, a partir das falas já rotuladas.
+
+    A saída é apenas o resumo — curta e de tamanho constante —, então o tempo do
+    finalize deixa de crescer com a duração da consulta. O modelo recebe o
+    diálogo inteiro rotulado, então escreve o resumo com o contexto completo,
+    mesmo que os rótulos tenham sido decididos em pedaços durante a consulta.
+    """
+    if not utterances:
+        return ""
+
+    rotulo = {"medico": "MÉDICO", "paciente": "PACIENTE",
+              "terceiro": "TERCEIRO", "indefinido": "?"}
+    linhas = []
+    for i, fala in enumerate(utterances):
+        quem = rotulo.get(speakers[i] if i < len(speakers) else "indefinido", "?")
+        linhas.append(f"{quem}: {fala}")
+    dialogo = "\n".join(linhas)
+
+    instrucoes = (
+        "Você recebe a transcrição de uma consulta médica em português do Brasil, "
+        "com o falante já indicado em cada linha. Gere o resumo estruturado "
+        "seguindo exatamente o formato abaixo. Responda apenas com o resumo em "
+        "markdown, sem JSON e sem texto em volta.\n\n" + summary_spec
+    )
+
+    try:
+        response = openai_client.chat.completions.create(
+            model=SUMMARY_MODEL,
+            messages=[
+                {"role": "system", "content": (
+                    "Você é um assistente médico especializado em documentação clínica."
+                )},
+                {"role": "user", "content": f"{instrucoes}\n\nDIÁLOGO:\n{dialogo}"},
+            ],
+        )
+        resumo = (response.choices[0].message.content or "").strip()
+    except Exception as e:
+        logger.error("Resumo a partir das falas atribuídas falhou: %s", e)
+        raise
+
+    logger.info(
+        "Resumo gerado a partir de %d falas já atribuídas — %d caracteres",
+        len(utterances), len(resumo),
+    )
+    return resumo
 
 
 def attribute_and_summarize(

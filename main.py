@@ -414,17 +414,29 @@ def run_v2_finalization(session: SessionState) -> str:
         logger.warning("V2: sessão %s não tem áudio acumulado", session.session_id)
         return ""
 
-    # Aproveita o que já foi transcrito durante a consulta e só transcreve a
-    # cauda. Cai para "transcrever tudo" sozinho se nada foi adiantado.
-    transcript = pipeline_v2.transcricao_completa(openai_client, session.session_id)
-    utterances = pipeline_v2.split_into_utterances(transcript)
+    # Caminho rápido: as falas já foram atribuídas durante a consulta, então o
+    # finalize só transcreve a cauda e faz UMA chamada de resumo — cujo tempo não
+    # cresce com a duração. Devolve None quando não houve atribuição adiantada,
+    # e aí caímos no caminho de sempre logo abaixo.
+    pronto = pipeline_v2.finalizar_com_atribuicao_pronta(
+        openai_client, session.session_id, MEDICAL_SUMMARY_PROMPT
+    )
+    if pronto is not None:
+        utterances, speakers, summary, transcript = pronto
+    else:
+        # Caminho de sempre: transcreve o que faltou e atribui + resume a
+        # consulta inteira numa chamada. Mais lento em consulta longa, mas é a
+        # rede que garante o resultado quando o adiantamento não rodou.
+        transcript = pipeline_v2.transcricao_completa(openai_client, session.session_id)
+        utterances = pipeline_v2.split_into_utterances(transcript)
+        if not utterances:
+            return ""
+        speakers, summary = pipeline_v2.attribute_and_summarize(
+            openai_client, utterances, MEDICAL_SUMMARY_PROMPT
+        )
 
     if not utterances:
         return ""
-
-    speakers, summary = pipeline_v2.attribute_and_summarize(
-        openai_client, utterances, MEDICAL_SUMMARY_PROMPT
-    )
 
     # Marca medicamentos que o resumo cita mas que não aparecem na transcrição.
     # Não remove nada: quem assina o prontuário decide, mas decide sabendo.
