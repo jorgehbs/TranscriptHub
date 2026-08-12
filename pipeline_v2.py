@@ -248,15 +248,8 @@ def incremental_ligado() -> bool:
     return os.environ.get("TRANSCRIPTION_INCREMENTAL", "true").strip().lower() != "false"
 
 
-def duracao_segundos(audio: bytes) -> Optional[float]:
-    """Duração do áudio em segundos, via ffprobe. None se não der para medir."""
-    if not audio:
-        return None
-
-    with tempfile.NamedTemporaryFile(suffix=".webm", delete=False) as tmp:
-        tmp.write(audio)
-        caminho = tmp.name
-
+def _duracao_pelo_cabecalho(caminho: str) -> Optional[float]:
+    """Duração declarada no cabeçalho. Só existe em arquivo já finalizado."""
     try:
         r = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries", "format=duration",
@@ -265,9 +258,55 @@ def duracao_segundos(audio: bytes) -> Optional[float]:
         )
         if r.returncode != 0:
             return None
-        return float(r.stdout.decode().strip())
+        valor = float(r.stdout.decode().strip())
+        return valor if valor > 0 else None
     except (ValueError, subprocess.TimeoutExpired, OSError):
         return None
+
+
+def _duracao_pelos_pacotes(caminho: str) -> Optional[float]:
+    """
+    Duração pelo timestamp do último pacote de áudio.
+
+    Lê os pacotes sem decodificar — custa uma passada pelo arquivo, não pelo
+    som. É o que funciona no WebM em gravação, que não tem duração no cabeçalho.
+    """
+    try:
+        r = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "a:0",
+             "-show_entries", "packet=pts_time", "-of", "csv=p=0", caminho],
+            capture_output=True, timeout=120,
+        )
+        if r.returncode != 0:
+            return None
+        for linha in reversed(r.stdout.decode().splitlines()):
+            linha = linha.strip().rstrip(",")
+            if linha and linha != "N/A":
+                return float(linha)
+        return None
+    except (ValueError, subprocess.TimeoutExpired, OSError):
+        return None
+
+
+def duracao_segundos(audio: bytes) -> Optional[float]:
+    """
+    Duração do áudio em segundos. None se não der para medir.
+
+    Tenta primeiro o cabeçalho, que é barato. O WebM que o navegador produz
+    ENQUANTO grava não tem esse campo — ele só é escrito quando a gravação
+    termina —, e era por isso que a transcrição durante a consulta nunca
+    acontecia na prática: media None e desistia em silêncio. O segundo caminho
+    lê o timestamp do último pacote, que existe desde o primeiro parcial.
+    """
+    if not audio:
+        return None
+
+    with tempfile.NamedTemporaryFile(suffix=".webm", delete=False) as tmp:
+        tmp.write(audio)
+        caminho = tmp.name
+
+    try:
+        return _duracao_pelo_cabecalho(caminho) or _duracao_pelos_pacotes(caminho)
     finally:
         try:
             os.unlink(caminho)
@@ -306,20 +345,23 @@ def achar_corte_em_silencio(audio: bytes, inicio: float, fim: float) -> Optional
         except OSError:
             pass
 
-    # O silencedetect informa os tempos relativos ao trecho analisado (-ss).
-    # O ponto de corte é o MEIO do silêncio: longe o bastante das duas falas
-    # vizinhas para não comer o começo nem o fim de nenhuma delas.
+    # Os tempos do silencedetect são ABSOLUTOS, não relativos ao trecho.
+    #
+    # Com -ss depois de -i, o ffmpeg decodifica desde o começo e descarta o que
+    # vem antes; o filtro recebe os quadros com o carimbo de tempo original. Eu
+    # somava `inicio` a esses valores, contando o deslocamento duas vezes — daí
+    # o corte em 290,5s num áudio de 271,2s registrado no log, que por sua vez
+    # produzia um recorte inválido ("Audio file might be corrupted").
     inicios = [float(m) for m in re.findall(r"silence_start:\s*([0-9.]+)", saida)]
     fins = [float(m) for m in re.findall(r"silence_end:\s*([0-9.]+)", saida)]
 
     candidatos = []
     for i, s in enumerate(inicios):
         e = fins[i] if i < len(fins) else None
-        meio = (s + e) / 2 if e is not None else s + SILENCIO_MIN_S / 2
-        absoluto = inicio + meio
-        # Só serve se deixar um trecho de tamanho útil para transcrever.
-        if absoluto - inicio >= MIN_TRECHO_S:
-            candidatos.append(absoluto)
+        corte = (s + e) / 2 if e is not None else s + SILENCIO_MIN_S / 2
+        # Precisa deixar um trecho útil para trás e não pode passar do fim.
+        if corte - inicio >= MIN_TRECHO_S and corte < fim:
+            candidatos.append(corte)
 
     return max(candidatos) if candidatos else None
 
@@ -332,6 +374,12 @@ def recortar(audio: bytes, inicio: float, fim: float) -> bytes:
     e recodificar garante isso. Copiar o fluxo (-c copy) devolveria um pedaço com
     o mesmo defeito dos parciais originais — sem cabeçalho próprio.
     """
+    # Faixa impossível: o ffmpeg produziria um arquivo vazio, que a API recusa
+    # com "Audio file might be corrupted". Recusar aqui deixa o motivo claro.
+    if fim - inicio <= 0:
+        logger.warning("Recorte ignorado: faixa inválida %.1fs → %.1fs", inicio, fim)
+        return b""
+
     with tempfile.NamedTemporaryFile(suffix=".webm", delete=False) as tmp:
         tmp.write(audio)
         entrada = tmp.name
