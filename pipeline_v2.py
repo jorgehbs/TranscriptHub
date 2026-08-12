@@ -33,6 +33,9 @@ import json
 import logging
 import os
 import re
+import subprocess
+import tempfile
+import threading
 from typing import Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
@@ -179,6 +182,288 @@ def get_audio(session_id: str) -> bytes:
 
 def discard_audio(session_id: str) -> None:
     SESSION_AUDIO.pop(session_id, None)
+    SESSION_TEXTO.pop(session_id, None)
+    SESSION_SEGUNDOS_OK.pop(session_id, None)
+    _LOCKS.pop(session_id, None)
+
+
+# ---------------------------------------------------------------------------
+# Transcrição durante a consulta
+#
+# O problema que isto resolve: transcrever tudo no finalize significava esperar
+# ~0,15 s por segundo gravado. Numa consulta de 30 minutos, quase 5 minutos de
+# espera depois de apertar o botão — com o médico e o paciente parados.
+#
+# A ideia: transcrever enquanto a consulta acontece, para que no fim reste
+# apenas o resumo (~18 s, independente da duração).
+#
+# O obstáculo: os parciais que o navegador envia não são arquivos de áudio
+# válidos isoladamente. Com MediaRecorder.start(timeslice), só o primeiro traz o
+# cabeçalho do container; os seguintes são continuação. Mandar um deles sozinho
+# para a API falha.
+#
+# A saída: o BUFFER ACUMULADO é sempre um arquivo válido. Então recortamos dele
+# a faixa ainda não transcrita, com ffmpeg, e mandamos esse recorte.
+#
+# E o recorte é feito SEMPRE EM SILÊNCIO, nunca num instante arbitrário. Cortar
+# no meio de uma palavra produziria duas metades que o transcritor tentaria
+# adivinhar — "hidroclorotiazida" viraria "hidro" + "clorotiazida", ou coisa
+# pior. Se não houver silêncio na janela, não cortamos: o áudio continua
+# acumulando e tentamos no próximo parcial. No limite, se a pessoa falar sem
+# pausa a consulta inteira, o comportamento degrada exatamente para o de hoje.
+# ---------------------------------------------------------------------------
+
+# Texto já transcrito por sessão, e até que segundo do áudio ele cobre.
+SESSION_TEXTO: Dict[str, str] = {}
+SESSION_SEGUNDOS_OK: Dict[str, float] = {}
+
+# Um cadeado por sessão: o trabalho em segundo plano e o finalize disputam o
+# mesmo estado. Sem isto, um recorte em andamento poderia gravar por cima do
+# que o finalize acabou de ler.
+_LOCKS: Dict[str, threading.Lock] = {}
+_LOCKS_GUARD = threading.Lock()
+
+
+def _lock_da_sessao(session_id: str) -> threading.Lock:
+    with _LOCKS_GUARD:
+        return _LOCKS.setdefault(session_id, threading.Lock())
+
+
+# Só vale recortar quando há material suficiente: recortes muito curtos gastam
+# uma chamada de API para pouco texto e multiplicam as emendas.
+MIN_TRECHO_S = float(os.environ.get("TRANSCRIPTION_MIN_TRECHO_S", "45"))
+
+# Ruído de fundo de consultório não é silêncio absoluto. -35 dB pega a pausa
+# entre frases sem exigir sala tratada acusticamente.
+SILENCIO_DB = os.environ.get("TRANSCRIPTION_SILENCIO_DB", "-35dB")
+SILENCIO_MIN_S = float(os.environ.get("TRANSCRIPTION_SILENCIO_MIN_S", "0.4"))
+
+
+def incremental_ligado() -> bool:
+    """
+    Indica se a transcrição durante a consulta está ativa. Ligada por padrão.
+
+    Para voltar a transcrever tudo só no fim, defina TRANSCRIPTION_INCREMENTAL=false.
+    """
+    return os.environ.get("TRANSCRIPTION_INCREMENTAL", "true").strip().lower() != "false"
+
+
+def duracao_segundos(audio: bytes) -> Optional[float]:
+    """Duração do áudio em segundos, via ffprobe. None se não der para medir."""
+    if not audio:
+        return None
+
+    with tempfile.NamedTemporaryFile(suffix=".webm", delete=False) as tmp:
+        tmp.write(audio)
+        caminho = tmp.name
+
+    try:
+        r = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", caminho],
+            capture_output=True, timeout=30,
+        )
+        if r.returncode != 0:
+            return None
+        return float(r.stdout.decode().strip())
+    except (ValueError, subprocess.TimeoutExpired, OSError):
+        return None
+    finally:
+        try:
+            os.unlink(caminho)
+        except OSError:
+            pass
+
+
+def achar_corte_em_silencio(audio: bytes, inicio: float, fim: float) -> Optional[float]:
+    """
+    Procura o último silêncio entre `inicio` e `fim` e devolve onde cortar.
+
+    Devolve None quando não há silêncio na janela — nesse caso não se corta, e o
+    trecho fica para a próxima tentativa. Preferir esperar a partir uma palavra.
+    """
+    if fim - inicio < MIN_TRECHO_S:
+        return None
+
+    with tempfile.NamedTemporaryFile(suffix=".webm", delete=False) as tmp:
+        tmp.write(audio)
+        caminho = tmp.name
+
+    try:
+        r = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-nostats", "-i", caminho,
+             "-ss", str(inicio), "-to", str(fim),
+             "-af", f"silencedetect=noise={SILENCIO_DB}:d={SILENCIO_MIN_S}",
+             "-f", "null", "-"],
+            capture_output=True, timeout=120,
+        )
+        saida = r.stderr.decode(errors="replace")
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    finally:
+        try:
+            os.unlink(caminho)
+        except OSError:
+            pass
+
+    # O silencedetect informa os tempos relativos ao trecho analisado (-ss).
+    # O ponto de corte é o MEIO do silêncio: longe o bastante das duas falas
+    # vizinhas para não comer o começo nem o fim de nenhuma delas.
+    inicios = [float(m) for m in re.findall(r"silence_start:\s*([0-9.]+)", saida)]
+    fins = [float(m) for m in re.findall(r"silence_end:\s*([0-9.]+)", saida)]
+
+    candidatos = []
+    for i, s in enumerate(inicios):
+        e = fins[i] if i < len(fins) else None
+        meio = (s + e) / 2 if e is not None else s + SILENCIO_MIN_S / 2
+        absoluto = inicio + meio
+        # Só serve se deixar um trecho de tamanho útil para transcrever.
+        if absoluto - inicio >= MIN_TRECHO_S:
+            candidatos.append(absoluto)
+
+    return max(candidatos) if candidatos else None
+
+
+def recortar(audio: bytes, inicio: float, fim: float) -> bytes:
+    """
+    Extrai a faixa [inicio, fim) do buffer como um arquivo MP3 independente.
+
+    MP3 e não webm: o recorte precisa ser um arquivo completo e autossuficiente,
+    e recodificar garante isso. Copiar o fluxo (-c copy) devolveria um pedaço com
+    o mesmo defeito dos parciais originais — sem cabeçalho próprio.
+    """
+    with tempfile.NamedTemporaryFile(suffix=".webm", delete=False) as tmp:
+        tmp.write(audio)
+        entrada = tmp.name
+    saida = entrada.rsplit(".", 1)[0] + "_trecho.mp3"
+
+    try:
+        r = subprocess.run(
+            ["ffmpeg", "-y", "-hide_banner", "-nostats", "-i", entrada,
+             "-ss", str(inicio), "-to", str(fim),
+             "-vn", "-acodec", "libmp3lame", "-ar", "16000", "-ac", "1", "-b:a", "64k",
+             saida],
+            capture_output=True, timeout=180,
+        )
+        if r.returncode != 0 or not os.path.exists(saida):
+            logger.warning("Recorte falhou: %s", r.stderr.decode(errors="replace")[-400:])
+            return b""
+        with open(saida, "rb") as f:
+            return f.read()
+    except (subprocess.TimeoutExpired, OSError) as e:
+        logger.warning("Recorte falhou: %s", e)
+        return b""
+    finally:
+        for p in (entrada, saida):
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
+
+
+def transcrever_o_que_deu(openai_client, session_id: str) -> bool:
+    """
+    Transcreve o trecho novo que termina em silêncio, se houver um.
+
+    Roda em segundo plano, durante a consulta. Devolve True se avançou.
+
+    Nada aqui é obrigatório: se falhar, o texto simplesmente não avança e o
+    finalize transcreve o que faltou. Por isso engole os erros em vez de
+    propagá-los — uma falha aqui não pode derrubar o envio de áudio em curso.
+    """
+    lock = _lock_da_sessao(session_id)
+    if not lock.acquire(blocking=False):
+        # Já há um recorte em andamento para esta sessão. Sair sem fazer nada é
+        # correto: o próximo parcial tenta de novo.
+        return False
+
+    try:
+        audio = get_audio(session_id)
+        if not audio:
+            return False
+
+        ja_feito = SESSION_SEGUNDOS_OK.get(session_id, 0.0)
+        total = duracao_segundos(audio)
+        if total is None or total - ja_feito < MIN_TRECHO_S:
+            return False
+
+        corte = achar_corte_em_silencio(audio, ja_feito, total)
+        if corte is None:
+            logger.info(
+                "Sem silêncio para cortar entre %.1fs e %.1fs — fica para depois",
+                ja_feito, total,
+            )
+            return False
+
+        trecho = recortar(audio, ja_feito, corte)
+        if not trecho:
+            return False
+
+        texto = transcribe(openai_client, trecho, filename="trecho.mp3")
+        if not texto:
+            # Trecho sem fala reconhecível (só ruído). Avança mesmo assim: se não
+            # avançasse, tentaríamos o mesmo pedaço para sempre.
+            SESSION_SEGUNDOS_OK[session_id] = corte
+            return True
+
+        anterior = SESSION_TEXTO.get(session_id, "")
+        SESSION_TEXTO[session_id] = (anterior + " " + texto).strip() if anterior else texto
+        SESSION_SEGUNDOS_OK[session_id] = corte
+
+        logger.info(
+            "Transcrição parcial: %.1fs → %.1fs de %.1fs (%d caracteres no total)",
+            ja_feito, corte, total, len(SESSION_TEXTO[session_id]),
+        )
+        return True
+    except Exception as e:
+        logger.warning("Transcrição parcial falhou (o finalize cobre): %s", e)
+        return False
+    finally:
+        lock.release()
+
+
+def transcricao_completa(openai_client, session_id: str) -> str:
+    """
+    Devolve a transcrição da sessão inteira, no finalize.
+
+    Aproveita o que já foi transcrito durante a consulta e transcreve apenas o
+    que sobrou. Se nada foi adiantado — porque o incremental está desligado,
+    falhou, ou a pessoa falou sem pausas — transcreve tudo, exatamente como antes.
+    """
+    lock = _lock_da_sessao(session_id)
+    with lock:
+        audio = get_audio(session_id)
+        if not audio:
+            return ""
+
+        ja_feito = SESSION_SEGUNDOS_OK.get(session_id, 0.0)
+        adiantado = SESSION_TEXTO.get(session_id, "")
+
+        if ja_feito <= 0 or not adiantado:
+            return transcribe(openai_client, audio)
+
+        total = duracao_segundos(audio)
+        if total is None:
+            # Sem saber a duração não dá para recortar com segurança. Refazer o
+            # todo custa tempo, mas é o único caminho que não perde fala.
+            logger.warning("Duração desconhecida no finalize — transcrevendo tudo")
+            return transcribe(openai_client, audio)
+
+        restante = total - ja_feito
+        if restante <= 0.5:
+            return adiantado
+
+        trecho = recortar(audio, ja_feito, total)
+        if not trecho:
+            logger.warning("Recorte final falhou — transcrevendo tudo")
+            return transcribe(openai_client, audio)
+
+        cauda = transcribe(openai_client, trecho, filename="cauda.mp3")
+        logger.info(
+            "Finalize: %.1fs já transcritos, %.1fs de cauda",
+            ja_feito, restante,
+        )
+        return (adiantado + " " + cauda).strip() if cauda else adiantado
 
 
 # ---------------------------------------------------------------------------

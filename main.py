@@ -12,6 +12,7 @@ import os
 import uuid
 import tempfile
 import subprocess
+import threading
 import logging
 import hashlib
 import secrets
@@ -354,6 +355,16 @@ def ingest_chunk(
         total = pipeline_v2.append_audio(session.session_id, content)
         raw_segments = []
 
+        # Adianta a transcrição enquanto a consulta acontece, para que o
+        # finalize precise apenas do resumo. Roda em segundo plano: quem enviou
+        # o áudio recebe a resposta na hora, sem esperar por isto.
+        if pipeline_v2.incremental_ligado():
+            threading.Thread(
+                target=pipeline_v2.transcrever_o_que_deu,
+                args=(get_openai_client(), session.session_id),
+                daemon=True,
+            ).start()
+
         if pipeline_v2.preview_enabled():
             # Transcreve o buffer acumulado, não o parcial isolado: com gravação
             # contínua só o primeiro parcial tem cabeçalho de container, então o
@@ -403,7 +414,9 @@ def run_v2_finalization(session: SessionState) -> str:
         logger.warning("V2: sessão %s não tem áudio acumulado", session.session_id)
         return ""
 
-    transcript = pipeline_v2.transcribe(openai_client, audio)
+    # Aproveita o que já foi transcrito durante a consulta e só transcreve a
+    # cauda. Cai para "transcrever tudo" sozinho se nada foi adiantado.
+    transcript = pipeline_v2.transcricao_completa(openai_client, session.session_id)
     utterances = pipeline_v2.split_into_utterances(transcript)
 
     if not utterances:
